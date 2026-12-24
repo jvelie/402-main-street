@@ -71,15 +71,14 @@ async function ask(question, payment) {
   return answer;
 }
 
-// If the bank's answer gets lost, ask again: the payment was good a moment ago and nobody else is using it,
-// so if it is used up now, the lost answer was a yes.
+// If the bank's answer gets lost, or the money is still on its way, ask again. The payment was good a moment
+// ago and nobody else is using it, so if it is used up now, that was us: it's paid.
 async function collect(payment) {
   let receipt = await ask("settle", payment).catch(() => null);
-  if (!receipt) {
+  if (!receipt || receipt.errorReason === "settlement_pending") {
     receipt = await ask("settle", payment);
     if (receipt.errorReason === "invalid_exact_evm_nonce_already_used") receipt = { ...receipt, success: true, errorReason: undefined };
   }
-  if (receipt.errorReason === "settlement_pending") receipt = await ask("settle", payment); // it may have arrived by now
   return receipt;
 }
 
