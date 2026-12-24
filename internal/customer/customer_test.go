@@ -44,15 +44,15 @@ func TestCustomersNoticeMistakes(t *testing.T) {
 		// Version 1 has no order numbers, and its provider has no words for a pending or a used payment.
 		"version 1":                         {mistakes{oldVersion: true}, "dropped dropped-late restarted pending lost"},
 		"wrong price":                       {mistakes{price: "20000"}, "price"},
-		"a price nobody can pay":            {mistakes{price: "1000001"}, everyoneWhoPays + " price refused"},
+		"a price nobody can pay":            {mistakes{price: "1000001"}, everyoneWhoPays + " friends price refused"},
 		"no name for the coin":              {mistakes{noCoinName: true}, everyoneWhoPays + " price"},
 		"believes the customer's price":     {mistakes{believes: true}, "oldprice"},
 		"collects first":                    {mistakes{collectsFirst: true}, "broken wrong"},
 		"collects even if the order failed": {mistakes{collectsBlind: true}, "broken wrong"},
 		"ignores a failed payment":          {mistakes{ignoresNo: true}, "refused"},
-		"forgets what it delivered":         {mistakes{forgets: true}, "dropped dropped-late restarted"},
-		"starts again while it is busy":     {mistakes{startsAgain: true}, "dropped restarted"},
-		"ignores the order number":          {mistakes{ignoresNumber: true}, "restarted"},
+		"forgets what it delivered":         {mistakes{forgets: true}, "friends dropped dropped-late restarted"},
+		"starts again while it is busy":     {mistakes{startsAgain: true}, "friends dropped restarted"},
+		"ignores the order number":          {mistakes{ignoresNumber: true}, "friends restarted"},
 		"asks the customer to wait":         {mistakes{asksToWait: true}, ""},
 		"gives the bank five seconds":       {mistakes{impatient: true, givesUp: true}, "slow lost"},
 		"takes a pending payment for a no":  {mistakes{takesLateAsNo: true}, "pending"},
@@ -85,7 +85,7 @@ func TestShopThatNeverReopens(t *testing.T) {
 	defer b.Close()
 	closed, _ := Find("closed")
 	v := closed.Send(t.Context(), openShop(t, b, mistakes{closesForGood: true}), b)
-	if v.Happy || !strings.Contains(v.Problem, "next customer") {
+	if v.Happy || !strings.Contains(v.Problem, "open again") {
 		t.Errorf("happy=%t, %q", v.Happy, v.Problem)
 	}
 }

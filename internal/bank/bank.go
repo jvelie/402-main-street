@@ -22,11 +22,11 @@ import (
 
 // Trouble is what goes wrong at the bank for one customer. The zero value is an ordinary day.
 type Trouble struct {
-	Closed     bool          // the bank answers 503
-	Broke      bool          // the customer's money is gone by the time the shop collects it
-	Takes      time.Duration // how long a payment takes to be confirmed
-	Pending    bool          // the first confirmation is late, so the bank first answers settlement_pending
-	AnswerLost bool          // the money moves, but the line breaks before the shop hears about it
+	Closed  bool          // the bank answers 503
+	Broke   bool          // the customer's money is gone by the time the shop collects it
+	Takes   time.Duration // how long a payment takes to be confirmed
+	Pending bool          // the first confirmation is late, so the bank first answers settlement_pending
+	BadLine bool          // the first answer about collecting the money gets lost, the second arrives, and so on
 }
 
 // Call is one question a shop asked the bank.
@@ -45,6 +45,7 @@ type Bank struct {
 
 	mu       sync.Mutex
 	watchers map[common.Address]func(Call)
+	settled  map[common.Address]int // answers about collecting the money
 }
 
 // provider is the part of the official facilitator the bank uses.
@@ -66,6 +67,7 @@ func Open() (*Bank, error) {
 		URL:      "http://" + listener.Addr().String() + "/facilitator",
 		chain:    money,
 		watchers: map[common.Address]func(Call){},
+		settled:  map[common.Address]int{},
 		provider: x402.Newx402Facilitator().
 			Register([]x402.Network{Network}, exact.NewExactEvmScheme(money, nil)).
 			RegisterV1([]x402.Network{OldNetwork}, exactv1.NewExactEvmSchemeV1(money, nil)),
@@ -174,12 +176,16 @@ func (b *Bank) desk(what string, answer func(context.Context, question) (any, st
 		defer cancel()
 		body, summary := answer(ctx, q)
 
-		if trouble.AnswerLost && what == "settle" {
-			note(summary + ", but the line breaks before the shop hears it")
-			trouble.AnswerLost = false // the next answer gets through
-			b.Trouble(payer, trouble)
-			hangUp(w)
-			return
+		if what == "settle" {
+			b.mu.Lock()
+			b.settled[payer]++
+			lost := trouble.BadLine && b.settled[payer]%2 == 1
+			b.mu.Unlock()
+			if lost {
+				note(summary + ", but the line breaks before the shop hears it")
+				hangUp(w)
+				return
+			}
 		}
 		note(summary)
 		reply(w, http.StatusOK, body)

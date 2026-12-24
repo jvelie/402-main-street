@@ -1,6 +1,7 @@
 package customer
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -25,8 +26,7 @@ const (
 	docs  = "https://docs.x402.org/"
 )
 
-// All lists the customers in the order they visit. They are all honest: none of them tries to get
-// something for nothing, some of them just have a bad day.
+// All lists the customers in the order they visit. They are all honest, some of them just have a bad day.
 var All = []Customer{
 	{
 		ID: "menu", Group: Ordinary, Name: "Reads the menu",
@@ -157,9 +157,31 @@ var All = []Customer{
 		},
 	},
 	{
+		ID: "friends", Group: Trouble, Name: "Shares a payment with a friend",
+		Story: "Two friends think that one payment is enough for both. They order a joke and a poem at the same moment, while the line between the shop and the bank is bad.",
+		Wants: "the shop to notice, because two things don't cost one cent",
+		Rule:  docs + "guides/testing-your-x402-resource",
+		visit: func(t *trip) error {
+			payment, err := t.sign("joke")
+			if err != nil {
+				return err
+			}
+			t.trouble(bank.Trouble{BadLine: true})
+			var joke, poem answer
+			var friends sync.WaitGroup
+			friends.Go(func() { joke = t.order("joke", payment) })
+			friends.Go(func() { poem = t.order("poem", payment) })
+			friends.Wait()
+			if joke.has("joke") && poem.has("poem") {
+				return errors.New("got the joke and the poem for one cent")
+			}
+			return nil
+		},
+	},
+	{
 		ID: "closed", Group: Trouble, Name: "Comes while the bank is closed",
-		Story: "The bank can't check the payment. It opens again before the next customer comes.",
-		Wants: "to be told, and a working shop for the next customer",
+		Story: "The bank can't check the payment. When it opens again, the customer comes back with the same payment.",
+		Wants: "to be told, and the joke for one cent when the bank is open",
 		visit: func(t *trip) error {
 			payment, err := t.sign("joke")
 			if err != nil {
@@ -172,13 +194,9 @@ var All = []Customer{
 			}
 
 			t.trouble(bank.Trouble{})
-			t.note("bank", "opens again, and the next customer comes in")
-			payment, err = t.sign("joke")
-			if err != nil {
-				return fmt.Errorf("the next customer %w", err)
-			}
-			if err := t.fair("joke", t.order("joke", payment)); err != nil {
-				return fmt.Errorf("the next customer %w", err)
+			t.note("bank", "opens again")
+			if err := t.fair("joke", t.comeBack("joke", payment)); err != nil {
+				return fmt.Errorf("the bank is open again, but the customer %w", err)
 			}
 			return nil
 		},
@@ -309,7 +327,7 @@ var All = []Customer{
 			if err != nil {
 				return err
 			}
-			t.trouble(bank.Trouble{AnswerLost: true})
+			t.trouble(bank.Trouble{BadLine: true})
 			a := t.order("joke", payment)
 			if !a.has("joke") {
 				a = t.comeBack("joke", payment)

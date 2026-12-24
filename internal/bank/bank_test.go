@@ -199,19 +199,19 @@ func TestTroubles(t *testing.T) {
 			t.Errorf("second answer: %+v", second)
 		}
 	})
-	t.Run("answer lost", func(t *testing.T) {
+	t.Run("bad line", func(t *testing.T) {
 		b := openBank(t)
 		payer, payment := sign(t, price())
 		b.OpenAccount(payer, nil)
-		b.Trouble(payer, Trouble{AnswerLost: true})
-		if got, err := b.ask(t, "settle", payment, price()); err == nil {
-			t.Errorf("the answer got through: %+v", got)
-		}
-		if len(b.Statement(payer)) != 1 {
-			t.Error("the money didn't move")
-		}
-		if got, err := b.ask(t, "settle", payment, price()); err != nil || got.Success {
-			t.Errorf("asking again: %+v, %v", got, err)
+		b.Trouble(payer, Trouble{BadLine: true})
+		for i := range 4 {
+			got, err := b.ask(t, "settle", payment, price())
+			if lost := i%2 == 0; lost != (err != nil) || got.Success {
+				t.Errorf("answer %d: %+v, %v", i+1, got, err)
+			}
+			if len(b.Statement(payer)) != 1 {
+				t.Errorf("after answer %d, the customer paid %d times", i+1, len(b.Statement(payer)))
+			}
 		}
 	})
 }

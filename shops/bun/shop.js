@@ -95,8 +95,9 @@ async function remember(request) {
   try {
     payment = unpack(header);
     const { from, nonce } = payment.payload.authorization; // together, they exist only once
-    const number = payment.extensions?.["payment-identifier"]?.info?.id;
-    keys = [(from + nonce).toLowerCase().replaceAll("0x", ""), number].filter(Boolean);
+    const { id } = payment.extensions?.["payment-identifier"]?.info ?? {};
+    keys = [(from + nonce).toLowerCase().replaceAll("0x", "")];
+    if (/^[\w-]{16,128}$/.test(id)) keys.push(id);
   } catch {
     return sell(request); // no payment yet, or one that nobody can read
   }
