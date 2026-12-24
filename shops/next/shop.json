@@ -1,0 +1,29 @@
+{
+  "name": "Next.js",
+  "language": "JavaScript",
+  "made": "official",
+  "x402": "@x402/next",
+  "keeper": "jvelie",
+  "code": "app/buy/route.js",
+  "image": "node:26-slim",
+  "install": [
+    "npm",
+    "install",
+    "--ignore-scripts",
+    "--no-package-lock",
+    "--no-audit",
+    "--no-fund"
+  ],
+  "start": [
+    "node",
+    "node_modules/next/dist/bin/next",
+    "dev",
+    "--hostname",
+    "127.0.0.1",
+    "--port",
+    "{port}"
+  ],
+  "env": {
+    "NEXT_TELEMETRY_DISABLED": "1"
+  }
+}

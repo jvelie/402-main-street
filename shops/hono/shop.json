@@ -1,0 +1,21 @@
+{
+  "name": "Hono",
+  "language": "JavaScript",
+  "made": "official",
+  "x402": "@x402/hono",
+  "keeper": "jvelie",
+  "code": "shop.mjs",
+  "image": "node:26-slim",
+  "install": [
+    "npm",
+    "install",
+    "--ignore-scripts",
+    "--no-package-lock",
+    "--no-audit",
+    "--no-fund"
+  ],
+  "start": [
+    "node",
+    "shop.mjs"
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "name": "Bun",
+  "language": "JavaScript",
+  "made": "by hand",
+  "keeper": "jvelie",
+  "code": "shop.js",
+  "image": "oven/bun:1.4-slim",
+  "start": [
+    "bun",
+    "shop.js"
+  ]
+}

@@ -1,0 +1,173 @@
+package shop
+
+import (
+	"context"
+	"encoding/json"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jvelie/402-main-street/internal/bank"
+)
+
+// The test program can also be a shop, or what a shop starts. That way the tests need no other language.
+func TestMain(m *testing.M) {
+	switch os.Getenv("BE") {
+	case "":
+		os.Exit(m.Run())
+	case "a shop that starts another program": // like npm and go run do
+		cmd := exec.Command(os.Args[0])
+		cmd.Env = append(os.Environ(), "BE=a shop")
+		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+		_ = cmd.Run()
+	case "a shop":
+		http.HandleFunc("GET /menu", func(http.ResponseWriter, *http.Request) {})
+		_ = http.ListenAndServe("127.0.0.1:"+os.Getenv("PORT"), nil)
+	case "a shop that breaks":
+		println("the door is stuck")
+		os.Exit(3)
+	}
+}
+
+// newShop writes a shop with this sign. It starts from a good sign.
+func newShop(t *testing.T, root, slug string, change func(sign map[string]any)) string {
+	t.Helper()
+	sign := map[string]any{
+		"name": "Test", "language": "Go", "made": "by hand", "keeper": "someone", "code": "shop.txt",
+		"image": "golang", "start": []string{os.Args[0]}, "env": map[string]string{"BE": "a shop"},
+	}
+	change(sign)
+	dir := filepath.Join(root, "shops", slug)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(sign)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range map[string][]byte{"shop.json": raw, "shop.txt": nil} {
+		if err := os.WriteFile(filepath.Join(dir, name), content, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+func TestSigns(t *testing.T) {
+	for name, test := range map[string]struct {
+		slug   string
+		change func(sign map[string]any)
+		want   string // part of the problem, empty for a good sign
+	}{
+		"good":               {"test", func(map[string]any) {}, ""},
+		"unhappy customer":   {"test", func(s map[string]any) { s["unhappy"] = map[string]string{"web": "no time yet"} }, ""},
+		"folder name":        {"My_Shop", func(map[string]any) {}, `folder name "My_Shop"`},
+		"typo":               {"test", func(s map[string]any) { s["langauge"] = "Go" }, "langauge"},
+		"no keeper":          {"test", func(s map[string]any) { delete(s, "keeper") }, "keeper is missing"},
+		"no image":           {"test", func(s map[string]any) { delete(s, "image") }, "image is missing"},
+		"no start":           {"test", func(s map[string]any) { delete(s, "start") }, "start is missing"},
+		"no such code":       {"test", func(s map[string]any) { s["code"] = "main.go" }, "main.go"},
+		"other way to pay":   {"test", func(s map[string]any) { s["made"] = "with love" }, "made has to be"},
+		"package missing":    {"test", func(s map[string]any) { s["made"] = Official }, "x402 names the package"},
+		"package by hand":    {"test", func(s map[string]any) { s["x402"] = "some-kit" }, "x402 names the package"},
+		"unknown customer":   {"test", func(s map[string]any) { s["unhappy"] = map[string]string{"bob": "?"} }, `no customer "bob"`},
+		"no reason":          {"test", func(s map[string]any) { s["unhappy"] = map[string]string{"web": ""} }, `why "web"`},
+		"can't sell at all":  {"test", func(s map[string]any) { s["unhappy"] = map[string]string{"buy": "too hard"} }, `can't open until "buy"`},
+		"two things at once": {"test", func(s map[string]any) { delete(s, "keeper"); delete(s, "image") }, "image is missing"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := Load(newShop(t, t.TempDir(), test.slug, test.change))
+			switch {
+			case test.want == "" && err != nil:
+				t.Errorf("a good sign has a problem: %v", err)
+			case test.want != "" && (err == nil || !strings.Contains(err.Error(), test.want)):
+				t.Errorf("got %v, want something about %s", err, test.want)
+			}
+		})
+	}
+}
+
+func TestStreet(t *testing.T) {
+	root := t.TempDir()
+	newShop(t, root, "first", func(map[string]any) {})
+	newShop(t, root, "second", func(map[string]any) {})
+	lots := `[{"slug":"second","name":"Second","language":"Go","from":"first"},{"slug":"third","name":"Third","language":"Go","from":"first"}]`
+	if err := os.WriteFile(filepath.Join(root, "shops", "empty-lots.json"), []byte(lots), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	shops, err := All(root)
+	if err != nil || len(shops) != 2 || shops[0].Slug != "first" || shops[1].Slug != "second" {
+		t.Fatalf("All: %v, %v", shops, err)
+	}
+	empty, err := EmptyLots(root, shops)
+	if err != nil || len(empty) != 1 || empty[0].Slug != "third" {
+		t.Errorf("EmptyLots: %v, %v; the second lot has a shop, only the third is empty", empty, err)
+	}
+}
+
+func open(t *testing.T, be string) (*Running, error) {
+	t.Helper()
+	s, err := Load(newShop(t, t.TempDir(), "test", func(s map[string]any) { s["env"] = map[string]string{"BE": be} }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := bank.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { b.Close() })
+	return s.Open(t.Context(), b)
+}
+
+func TestOpenAndClose(t *testing.T) {
+	for _, be := range []string{"a shop", "a shop that starts another program"} {
+		t.Run(be, func(t *testing.T) {
+			r, err := open(t, be)
+			if err != nil {
+				t.Fatal(err)
+			}
+			address := strings.TrimPrefix(r.URL, "http://")
+			r.Close()
+			for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+				conn, err := net.Dial("tcp", address)
+				if err != nil {
+					break // nobody is there any more
+				}
+				conn.Close()
+				if time.Now().After(deadline) {
+					t.Fatal("the shop is still open after it closed")
+				}
+			}
+		})
+	}
+}
+
+func TestShopThatBreaks(t *testing.T) {
+	_, err := open(t, "a shop that breaks")
+	if err == nil || !strings.Contains(err.Error(), "stopped before it opened") || !strings.Contains(err.Error(), "the door is stuck") {
+		t.Errorf("got %v, want to hear that the shop stopped, and its last words", err)
+	}
+}
+
+func TestMissingProgram(t *testing.T) {
+	s := Shop{Name: "Test", Dir: t.TempDir(), Install: []string{"no-such-program"}}
+	if err := s.Prepare(context.Background()); err == nil || !strings.Contains(err.Error(), "needs no-such-program") {
+		t.Errorf("got %v, want to hear which program is missing", err)
+	}
+}
+
+func TestPortsAreDifferent(t *testing.T) {
+	seen := map[int]bool{}
+	for range 50 {
+		port, err := freePort()
+		if err != nil || seen[port] {
+			t.Fatalf("got port %d again, or %v", port, err)
+		}
+		seen[port] = true
+	}
+}

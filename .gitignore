@@ -1,0 +1,29 @@
+# What shops download, build and say
+node_modules/
+.next/
+target/
+vendor/
+deps/
+_build/
+bin/
+obj/
+shop.log
+next-env.d.ts
+shops/next/AGENTS.md
+
+# A shop pins its packages in a short file that a person can read. Nobody can check 10,000 generated
+# lines in a pull request. (Go is the exception: it needs go.sum, which only has checksums.)
+package-lock.json
+yarn.lock
+pnpm-lock.yaml
+bun.lock
+uv.lock
+composer.lock
+Gemfile.lock
+Cargo.lock
+mix.lock
+
+# The program
+/mainstreet
+/mainstreet.exe
+/results.json

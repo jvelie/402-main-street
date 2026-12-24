@@ -1,0 +1,1 @@
+x402[flask,evm,httpx]==2.32.0

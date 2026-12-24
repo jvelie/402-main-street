@@ -1,0 +1,225 @@
+// Package bank is the pretend payment provider at the end of the street. x402 calls it a facilitator.
+//
+// Everything that judges a payment is the official x402 code. Only the blockchain underneath is
+// pretend, which is what lets a customer have an exactly timed piece of bad luck, for free.
+package bank
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"math/big"
+	"net"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/ethereum/go-ethereum/common"
+	x402 "github.com/x402-foundation/x402/go/v2"
+	exact "github.com/x402-foundation/x402/go/v2/mechanisms/evm/exact/facilitator"
+	exactv1 "github.com/x402-foundation/x402/go/v2/mechanisms/evm/exact/v1/facilitator"
+)
+
+// Trouble is what goes wrong at the bank for one customer. The zero value is an ordinary day.
+type Trouble struct {
+	Closed     bool          // the bank answers 503
+	Broke      bool          // the customer's money is gone by the time the shop collects it
+	Takes      time.Duration // how long a payment takes to be confirmed
+	Pending    bool          // the first confirmation is late, so the bank first answers settlement_pending
+	AnswerLost bool          // the money moves, but the line breaks before the shop hears about it
+}
+
+// Call is one question a shop asked the bank.
+type Call struct {
+	What   string // verify or settle
+	Answer string
+}
+
+// Bank is an open bank.
+type Bank struct {
+	URL string // what a shop gets as FACILITATOR_URL
+
+	chain    *chain
+	provider provider
+	server   *http.Server
+
+	mu       sync.Mutex
+	watchers map[common.Address]func(Call)
+}
+
+// provider is the part of the official facilitator the bank uses.
+type provider interface {
+	GetSupported() x402.SupportedResponse
+	Verify(ctx context.Context, payload, requirements []byte) (*x402.VerifyResponse, error)
+	Settle(ctx context.Context, payload, requirements []byte) (*x402.SettleResponse, error)
+}
+
+// Open opens a bank on a free local port.
+func Open() (*Bank, error) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, err
+	}
+	money := newChain()
+	b := &Bank{
+		// Real providers often live under a path. A shop that drops it should find out here.
+		URL:      "http://" + listener.Addr().String() + "/facilitator",
+		chain:    money,
+		watchers: map[common.Address]func(Call){},
+		provider: x402.Newx402Facilitator().
+			Register([]x402.Network{Network}, exact.NewExactEvmScheme(money, nil)).
+			RegisterV1([]x402.Network{OldNetwork}, exactv1.NewExactEvmSchemeV1(money, nil)),
+	}
+	desk := http.NewServeMux()
+	desk.HandleFunc("GET /facilitator/supported", func(w http.ResponseWriter, _ *http.Request) {
+		reply(w, http.StatusOK, b.provider.GetSupported())
+	})
+	desk.HandleFunc("POST /facilitator/verify", b.desk("verify", b.verify))
+	desk.HandleFunc("POST /facilitator/settle", b.desk("settle", b.settle))
+	b.server = &http.Server{Handler: desk, ReadHeaderTimeout: 10 * time.Second}
+	go b.server.Serve(listener)
+	return b, nil
+}
+
+// Close closes the bank for good.
+func (b *Bank) Close() error { return b.server.Close() }
+
+// OpenAccount gives a customer one pretend dollar. If watch is set, it hears every question that
+// shops ask about the customer, before the shop hears the answer.
+func (b *Bank) OpenAccount(payer common.Address, watch func(Call)) {
+	b.mu.Lock()
+	b.watchers[payer] = watch
+	b.mu.Unlock()
+	b.chain.mu.Lock()
+	defer b.chain.mu.Unlock()
+	b.chain.balances[payer] = big.NewInt(1_000_000)
+}
+
+// Trouble sets what goes wrong for a customer from now on. Other customers don't notice.
+func (b *Bank) Trouble(payer common.Address, t Trouble) {
+	b.chain.mu.Lock()
+	defer b.chain.mu.Unlock()
+	b.chain.troubles[payer] = t
+}
+
+// Statement lists the payments a customer has made.
+func (b *Bank) Statement(payer common.Address) []Transfer {
+	b.chain.mu.Lock()
+	defer b.chain.mu.Unlock()
+	var list []Transfer
+	for _, t := range b.chain.transfers {
+		if t.From == payer {
+			list = append(list, t)
+		}
+	}
+	return list
+}
+
+// question is the body of a verify or settle request.
+type question struct {
+	Payload      json.RawMessage `json:"paymentPayload"`
+	Requirements json.RawMessage `json:"paymentRequirements"`
+}
+
+// payer finds out who is paying, for both versions of the protocol.
+func (q question) payer() common.Address {
+	var p struct {
+		Payload struct {
+			Authorization struct{ From string }
+		}
+	}
+	_ = json.Unmarshal(q.Payload, &p)
+	return common.HexToAddress(p.Payload.Authorization.From)
+}
+
+func (q question) network() x402.Network {
+	var r struct{ Network x402.Network }
+	_ = json.Unmarshal(q.Requirements, &r)
+	return r.Network
+}
+
+// desk reads a question, applies the customer's trouble, and tells the customer what is answered.
+func (b *Bank) desk(what string, answer func(context.Context, question) (any, string)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var q question
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&q); err != nil {
+			reply(w, http.StatusBadRequest, map[string]string{"error": "the request body is not JSON"})
+			return
+		}
+		payer := q.payer()
+		note := func(said string) {
+			b.mu.Lock()
+			watch := b.watchers[payer]
+			b.mu.Unlock()
+			if watch != nil {
+				watch(Call{What: what, Answer: said})
+			}
+		}
+		if len(q.Payload) == 0 || len(q.Requirements) == 0 {
+			note("400, paymentPayload or paymentRequirements is missing")
+			reply(w, http.StatusBadRequest, map[string]string{"error": "Missing paymentPayload or paymentRequirements"})
+			return
+		}
+		b.chain.mu.Lock()
+		trouble := b.chain.troubles[payer]
+		b.chain.mu.Unlock()
+		if trouble.Closed {
+			note("503, the bank is closed")
+			reply(w, http.StatusServiceUnavailable, map[string]string{"error": "the bank is closed"})
+			return
+		}
+
+		// A payment that is on its way doesn't stop because the shop hangs up.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), time.Minute)
+		defer cancel()
+		body, summary := answer(ctx, q)
+
+		if trouble.AnswerLost && what == "settle" {
+			note(summary + ", but the line breaks before the shop hears it")
+			trouble.AnswerLost = false // the next answer gets through
+			b.Trouble(payer, trouble)
+			hangUp(w)
+			return
+		}
+		note(summary)
+		reply(w, http.StatusOK, body)
+	}
+}
+
+func (b *Bank) verify(ctx context.Context, q question) (any, string) {
+	ok, err := b.provider.Verify(ctx, q.Payload, q.Requirements)
+	if err == nil {
+		return ok, "valid"
+	}
+	no := x402.VerifyResponse{InvalidReason: "unexpected_verify_error", InvalidMessage: err.Error(), Payer: q.payer().Hex()}
+	if known := new(x402.VerifyError); errors.As(err, &known) {
+		no.InvalidReason, no.InvalidMessage = known.InvalidReason, known.InvalidMessage
+	}
+	return no, "not valid, " + no.InvalidReason
+}
+
+func (b *Bank) settle(ctx context.Context, q question) (any, string) {
+	ok, err := b.provider.Settle(ctx, q.Payload, q.Requirements)
+	if err == nil {
+		return ok, "paid"
+	}
+	no := x402.SettleResponse{ErrorReason: "unexpected_settle_error", ErrorMessage: err.Error(),
+		Payer: q.payer().Hex(), Network: q.network()}
+	if known := new(x402.SettleError); errors.As(err, &known) {
+		no.ErrorReason, no.ErrorMessage, no.Transaction = known.ErrorReason, known.ErrorMessage, known.Transaction
+	}
+	return no, "not paid, " + no.ErrorReason
+}
+
+func reply(w http.ResponseWriter, status int, body any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(body)
+}
+
+// hangUp closes the connection without an answer.
+func hangUp(w http.ResponseWriter) {
+	if conn, _, err := http.NewResponseController(w).Hijack(); err == nil {
+		conn.Close()
+	}
+}

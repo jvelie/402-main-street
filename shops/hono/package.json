@@ -1,0 +1,12 @@
+{
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@hono/node-server": "2.2.0",
+    "@x402/core": "2.35.0",
+    "@x402/evm": "2.35.0",
+    "@x402/extensions": "2.35.0",
+    "@x402/hono": "2.35.0",
+    "hono": "4.13.28"
+  }
+}

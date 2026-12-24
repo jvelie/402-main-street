@@ -1,0 +1,19 @@
+{
+  "name": "net/http",
+  "language": "Go",
+  "made": "official",
+  "x402": "github.com/x402-foundation/x402/go/v2",
+  "keeper": "jvelie",
+  "code": "main.go",
+  "image": "golang:1.27",
+  "install": [
+    "go",
+    "mod",
+    "download"
+  ],
+  "start": [
+    "go",
+    "run",
+    "."
+  ]
+}
