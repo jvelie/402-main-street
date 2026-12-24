@@ -135,7 +135,8 @@ func remember(shop http.Handler) http.Handler {
 						delete(orders, key)
 					}
 				}
-				if a.status == http.StatusOK && len(keys) > 1 {
+				sold := a.status == http.StatusOK && a.head.Get("PAYMENT-RESPONSE") != ""
+				if sold && len(keys) > 1 {
 					time.AfterFunc(10*time.Minute, forget)
 				} else {
 					forget()

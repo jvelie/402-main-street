@@ -52,8 +52,10 @@ const remember = (shop) => async (request) => {
 
   const answer = Promise.resolve(shop(request));
   keys.forEach((key) => orders.set(key, { payment, url: request.url, answer }));
-  const numberedSale = await answer.then(({ ok }) => ok && keys.length > 1, () => false);
-  setTimeout(() => keys.forEach((key) => orders.delete(key)), numberedSale ? 10 * 60 * 1000 : 0).unref();
+  const forget = () => keys.forEach((key) => orders.delete(key));
+  const sold = await answer.then(({ ok, headers }) => ok && headers.has("PAYMENT-RESPONSE"), () => false);
+  if (sold && keys.length > 1) setTimeout(forget, 10 * 60 * 1000).unref();
+  else forget();
   return (await answer).clone();
 };
 function keysOf(payment) {

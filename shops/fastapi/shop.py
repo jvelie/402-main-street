@@ -83,17 +83,23 @@ async def remember(request: Request, call_next):
     if not first:
         first = (asked, asyncio.create_task(serve()))
         orders.update(dict.fromkeys(keys, first))
-        first[1].add_done_callback(lambda answer: forget(keys, answer))
+        first[1].add_done_callback(lambda answer: tidy_up(keys, answer))
     status, headers, body = await asyncio.shield(first[1])
     response = Response(body, status)
     response.raw_headers = headers
     return response
 
 
-def forget(keys, answer):
-    sold = not answer.cancelled() and not answer.exception() and answer.result()[0] == 200
-    minutes = 10 if sold and len(keys) > 1 else 0
-    asyncio.get_running_loop().call_later(minutes * 60, lambda: [orders.pop(key, None) for key in keys])
+def tidy_up(keys, answer):
+    def forget():
+        for key in keys:
+            orders.pop(key, None)
+
+    status, headers, _ = (500, [], b"") if answer.cancelled() or answer.exception() else answer.result()
+    if status == 200 and b"payment-response" in dict(headers) and len(keys) > 1:
+        asyncio.get_running_loop().call_later(10 * 60, forget)
+    else:
+        forget()
 
 
 def keys_of(payment):
