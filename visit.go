@@ -11,29 +11,27 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/jvelie/402-main-street/internal/bank"
 	"github.com/jvelie/402-main-street/internal/customer"
 	"github.com/jvelie/402-main-street/internal/shop"
 )
 
-// day is what happened in one shop.
-type day struct {
-	Shop   shop.Shop        `json:"shop"`
-	Visits []customer.Visit `json:"visits"`
-	Err    error            `json:"-"` // why the shop didn't open
+// walk is everything there is to see on the street. The web page is drawn from it.
+type walk struct {
+	Date      time.Time           `json:"date"`
+	Customers []customer.Customer `json:"customers"`
+	Shops     []day               `json:"shops"`
+	Lots      []shop.Lot          `json:"lots"`
 }
 
-func customers(out io.Writer) error {
-	group := ""
-	for _, c := range customer.All {
-		if c.Group != group {
-			group = c.Group
-			fmt.Fprintf(out, "\n%s\n", group)
-		}
-		fmt.Fprintf(out, "  %-12s %s\n%15s%s\n%15sWants: %s.\n", c.ID, c.Name, "", c.Story, "", c.Wants)
-	}
-	return nil
+// day is what happened in one shop.
+type day struct {
+	shop.Shop
+	Files  map[string]string `json:"files,omitempty"` // the shop's code
+	Visits []customer.Visit  `json:"visits"`
+	Closed string            `json:"closed,omitempty"` // why the shop didn't open
 }
 
 func visit(ctx context.Context, root string, args []string, out io.Writer) error {
@@ -81,11 +79,7 @@ func visit(ctx context.Context, root string, args []string, out io.Writer) error
 	street.Wait()
 
 	if *save != "" {
-		raw, err := json.MarshalIndent(days, "", "  ")
-		if err != nil {
-			return err
-		}
-		if err := os.WriteFile(*save, append(raw, '\n'), 0o644); err != nil {
+		if err := write(*save, root, days); err != nil {
 			return err
 		}
 	}
@@ -96,6 +90,28 @@ func visit(ctx context.Context, root string, args []string, out io.Writer) error
 		return errors.New("\nThe street is not as its signs say. Look for the lines marked with !")
 	}
 	return nil
+}
+
+// write saves the walk for the web page.
+func write(file, root string, days []day) error {
+	shops, err := shop.All(root)
+	if err != nil {
+		return err
+	}
+	lots, err := shop.EmptyLots(root, shops)
+	if err != nil {
+		return err
+	}
+	for i := range days {
+		if days[i].Files, err = days[i].Shop.Files(root); err != nil {
+			return err
+		}
+	}
+	raw, err := json.MarshalIndent(walk{Date: time.Now().UTC(), Customers: customer.All, Shops: days, Lots: lots}, "", " ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(file, append(raw, '\n'), 0o644)
 }
 
 func pick(ids []string) ([]customer.Customer, error) {
@@ -117,15 +133,15 @@ func pick(ids []string) ([]customer.Customer, error) {
 func spendDay(ctx context.Context, s shop.Shop, who []customer.Customer) day {
 	b, err := bank.Open()
 	if err != nil {
-		return day{Shop: s, Err: err}
+		return day{Shop: s, Closed: err.Error()}
 	}
 	defer b.Close()
 	if err := s.Prepare(ctx); err != nil {
-		return day{Shop: s, Err: err}
+		return day{Shop: s, Closed: err.Error()}
 	}
 	open, err := s.Open(ctx, b)
 	if err != nil {
-		return day{Shop: s, Err: err}
+		return day{Shop: s, Closed: err.Error()}
 	}
 	defer open.Close()
 
@@ -141,15 +157,15 @@ func spendDay(ctx context.Context, s shop.Shop, who []customer.Customer) day {
 
 // print writes down the day, and returns how many things were not as the shop's sign says.
 func (d day) print(out io.Writer, everyWord bool) int {
-	fmt.Fprintf(out, "\n%s (%s)\n", d.Shop.Name, d.Shop.Describe())
-	if d.Err != nil {
-		fmt.Fprintf(out, "! did not open: %v\n", d.Err)
+	fmt.Fprintf(out, "\n%s (%s)\n", d.Name, d.Describe())
+	if d.Closed != "" {
+		fmt.Fprintf(out, "! did not open: %s\n", d.Closed)
 		return 1
 	}
 	surprises, happy := 0, 0
 	for _, v := range d.Visits {
 		c, _ := customer.Find(v.Customer)
-		reason, known := d.Shop.Unhappy[v.Customer]
+		reason, known := d.Unhappy[v.Customer]
 		surprise := v.Happy == known
 		mark, mood := " ", "happy"
 		if surprise {

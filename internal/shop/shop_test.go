@@ -3,6 +3,7 @@ package shop
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -107,6 +108,50 @@ func TestStreet(t *testing.T) {
 	empty, err := EmptyLots(root, shops)
 	if err != nil || len(empty) != 1 || empty[0].Slug != "third" {
 		t.Errorf("EmptyLots: %v, %v; the second lot has a shop, only the third is empty", empty, err)
+	}
+}
+
+func TestRent(t *testing.T) {
+	root := t.TempDir()
+	dir := newShop(t, root, "next-door", func(s map[string]any) { s["unhappy"] = map[string]string{"web": "no time yet"} })
+	for name, content := range map[string]string{
+		filepath.Join(root, ".gitignore"):           "# junk\nnode_modules/\nshop.log\n",
+		filepath.Join(dir, "app", "route.js"):       "sell()",
+		filepath.Join(dir, "node_modules", "junk"):  "junk",
+		filepath.Join(dir, "app", "node_modules.x"): "not junk",
+		filepath.Join(dir, "shop.log"):              "junk",
+	} {
+		if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(name, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lot := Lot{Slug: "new", Name: "New & Shiny", Language: "Ruby", From: "next-door"}
+
+	s, err := Rent(root, lot, "newcomer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Slug != "new" || s.Name != "New & Shiny" || s.Language != "Ruby" || s.Keeper != "newcomer" || len(s.Unhappy) != 0 || s.Code != "shop.txt" {
+		t.Errorf("the sign is wrong: %+v", s)
+	}
+	files, err := s.Files(root)
+	want := map[string]string{"shop.txt": "", "app/route.js": "sell()", "app/node_modules.x": "not junk"}
+	if err != nil || !maps.Equal(files, want) {
+		t.Errorf("got the files %v, %v; want %v", files, err, want)
+	}
+	if sign, _ := os.ReadFile(filepath.Join(s.Dir, "shop.json")); !strings.Contains(string(sign), "New & Shiny") {
+		t.Errorf("the sign is hard to read:\n%s", sign)
+	}
+
+	if _, err := Rent(root, lot, "somebody else"); err == nil {
+		t.Error("the lot was rented twice")
+	}
+	lot.Slug = "../outside"
+	if _, err := Rent(root, lot, "newcomer"); err == nil {
+		t.Error("a shop was opened outside the street")
 	}
 }
 

@@ -11,8 +11,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"syscall"
-
-	"github.com/jvelie/402-main-street/internal/shop"
 )
 
 const usage = `402 Main Street: the same one-cent shop, in every web framework.
@@ -22,6 +20,7 @@ const usage = `402 Main Street: the same one-cent shop, in every web framework.
   mainstreet visit express             send every customer into a shop
   mainstreet visit express dropped     send one customer, and hear every word
   mainstreet visit all                 visit the whole street
+  mainstreet open koa your-name        open a shop on an empty lot, under your GitHub name
 
 Without the program, use "go run ." in place of "mainstreet".
 `
@@ -55,6 +54,8 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return customers(out)
 	case "visit":
 		return visit(ctx, root, rest, out)
+	case "open":
+		return open(root, rest, out)
 	default:
 		return flag.ErrHelp
 	}
@@ -76,24 +77,4 @@ func findStreet() (string, error) {
 		}
 		dir = up
 	}
-}
-
-func list(root string, out io.Writer) error {
-	shops, err := shop.All(root)
-	if err != nil {
-		return err
-	}
-	lots, err := shop.EmptyLots(root, shops)
-	if err != nil {
-		return err
-	}
-	fmt.Fprintln(out, "Open shops")
-	for _, s := range shops {
-		fmt.Fprintf(out, "  %-14s %-24s %s\n", s.Slug, s.Name, s.Describe())
-	}
-	fmt.Fprintln(out, "\nEmpty lots")
-	for _, l := range lots {
-		fmt.Fprintf(out, "  %-14s %-24s %s\n", l.Slug, l.Name, l.Language)
-	}
-	return nil
 }

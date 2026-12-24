@@ -24,7 +24,7 @@ const (
 
 // Shop is a folder with a shop in it. Its sign is the file shop.json.
 type Shop struct {
-	Slug string `json:"slug"` // the name of the folder
+	Slug string `json:"slug,omitempty"` // the name of the folder
 	Dir  string `json:"-"`
 
 	Name     string `json:"name"`     // the framework
@@ -59,12 +59,13 @@ func Load(dir string) (Shop, error) {
 	if err != nil {
 		return Shop{}, err
 	}
-	s := Shop{Slug: filepath.Base(dir), Dir: dir}
+	var s Shop
 	sign := json.NewDecoder(bytes.NewReader(raw))
 	sign.DisallowUnknownFields()
 	if err := sign.Decode(&s); err != nil {
 		return Shop{}, fmt.Errorf("%s: %w", path, err)
 	}
+	s.Slug, s.Dir = filepath.Base(dir), dir
 	if err := s.check(); err != nil {
 		return Shop{}, fmt.Errorf("%s: %w", path, err)
 	}

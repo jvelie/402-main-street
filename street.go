@@ -1,0 +1,91 @@
+package main
+
+import (
+	"flag"
+	"fmt"
+	"io"
+	"slices"
+
+	"github.com/jvelie/402-main-street/internal/customer"
+	"github.com/jvelie/402-main-street/internal/shop"
+)
+
+func list(root string, out io.Writer) error {
+	shops, err := shop.All(root)
+	if err != nil {
+		return err
+	}
+	lots, err := shop.EmptyLots(root, shops)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(out, "Open shops")
+	for _, s := range shops {
+		fmt.Fprintf(out, "  %-14s %-24s %s\n", s.Slug, s.Name, s.Describe())
+	}
+	fmt.Fprintln(out, "\nEmpty lots")
+	for _, l := range lots {
+		fmt.Fprintf(out, "  %-14s %-24s %s\n", l.Slug, l.Name, l.Language)
+	}
+	return nil
+}
+
+func customers(out io.Writer) error {
+	group := ""
+	for _, c := range customer.All {
+		if c.Group != group {
+			group = c.Group
+			fmt.Fprintf(out, "\n%s\n", group)
+		}
+		fmt.Fprintf(out, "  %-12s %s\n%15s%s\n%15sWants: %s.\n", c.ID, c.Name, "", c.Story, "", c.Wants)
+	}
+	return nil
+}
+
+// open lets somebody open a shop. For a framework that is not on the list of empty lots, they say
+// which shop is closest to it.
+func open(root string, args []string, out io.Writer) error {
+	if len(args) < 2 || len(args) > 3 {
+		return flag.ErrHelp
+	}
+	slug, keeper := args[0], args[1]
+	shops, err := shop.All(root)
+	if err != nil {
+		return err
+	}
+	lots, err := shop.EmptyLots(root, shops)
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(lots, func(l shop.Lot) bool { return l.Slug == slug })
+	var lot shop.Lot
+	if i >= 0 {
+		lot = lots[i]
+	}
+	if len(args) == 3 {
+		lot.From = args[2]
+	}
+	next := slices.IndexFunc(shops, func(s shop.Shop) bool { return s.Slug == lot.From })
+	switch {
+	case next < 0 && lot.From == "":
+		return fmt.Errorf("%s is not on the list of empty lots. That's fine: say which open shop is closest to it, for example\n  mainstreet open %s %s express", slug, slug, keeper)
+	case next < 0:
+		return fmt.Errorf("there is no shop called %q to start from, see: mainstreet list", lot.From)
+	}
+	if i < 0 {
+		lot.Slug, lot.Name, lot.Language = slug, slug, shops[next].Language
+	}
+
+	s, err := shop.Rent(root, lot, keeper)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(out, `The %[1]s shop is yours. For now it is a copy of the %[2]s shop.
+
+  1. Make it a %[1]s shop: shops/%[3]s/%[4]s
+  2. Check its sign: shops/%[3]s/shop.json
+  3. Let the customers in: mainstreet visit %[3]s
+  4. When they leave happy, send a pull request.
+`, s.Name, shops[next].Name, s.Slug, s.Code)
+	return nil
+}

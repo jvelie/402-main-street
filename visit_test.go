@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"strings"
 	"testing"
 
@@ -24,7 +23,7 @@ func TestSurprises(t *testing.T) {
 		"as the sign says":    {day{Visits: []customer.Visit{happy("buy"), unhappy("web")}}, 0, "1 of 2 left happy, as the sign says"},
 		"worse than the sign": {day{Visits: []customer.Visit{unhappy("buy"), unhappy("web")}}, 1, "sorry"},
 		"better than it says": {day{Visits: []customer.Visit{happy("buy"), happy("web")}}, 1, `take "web" off its list`},
-		"closed":              {day{Err: errors.New("no key")}, 1, "did not open: no key"},
+		"closed":              {day{Closed: "no key"}, 1, "did not open: no key"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var out strings.Builder
