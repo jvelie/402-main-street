@@ -53,6 +53,11 @@ func main() {
 			},
 		},
 	}, till)
+	go func() { // The package only asks the bank once which payments it takes. If it was closed, ask again.
+		for till.Initialize(context.Background()) != nil {
+			time.Sleep(time.Second)
+		}
+	}()
 
 	shop := http.NewServeMux()
 	shop.HandleFunc("GET /menu", func(w http.ResponseWriter, r *http.Request) {
