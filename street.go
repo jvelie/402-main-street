@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strings"
 
 	"github.com/jvelie/402-main-street/internal/customer"
 	"github.com/jvelie/402-main-street/internal/shop"
@@ -58,7 +59,10 @@ func open(root string, args []string, out io.Writer) error {
 	if len(args) < 2 || len(args) > 3 {
 		return flag.ErrHelp
 	}
-	slug, keeper := args[0], args[1]
+	framework, keeper := args[0], args[1]
+	is := func(slug, name string) bool {
+		return strings.EqualFold(framework, slug) || strings.EqualFold(framework, name)
+	}
 	shops, err := shop.All(root)
 	if err != nil {
 		return err
@@ -67,7 +71,10 @@ func open(root string, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	i := slices.IndexFunc(lots, func(l shop.Lot) bool { return l.Slug == slug })
+	if i := slices.IndexFunc(shops, func(s shop.Shop) bool { return is(s.Slug, s.Name) }); i >= 0 {
+		return fmt.Errorf("the %s shop is already open, in shops/%s", shops[i].Name, shops[i].Slug)
+	}
+	i := slices.IndexFunc(lots, func(l shop.Lot) bool { return is(l.Slug, l.Name) })
 	var lot shop.Lot
 	if i >= 0 {
 		lot = lots[i]
@@ -78,22 +85,22 @@ func open(root string, args []string, out io.Writer) error {
 	next := slices.IndexFunc(shops, func(s shop.Shop) bool { return s.Slug == lot.From })
 	switch {
 	case next < 0 && lot.From == "":
-		return fmt.Errorf("%s is not on the list of empty lots. That's fine: say which open shop is closest to it, for example\n  mainstreet open %s %s express", slug, slug, keeper)
+		return fmt.Errorf("%s is not on the list of empty lots. That's fine: say which open shop is closest to it, for example\n  mainstreet open %s %s express", framework, framework, keeper)
 	case next < 0:
 		return fmt.Errorf("there is no shop called %q to start from, see: mainstreet list", lot.From)
 	}
 	if i < 0 {
-		lot.Slug, lot.Name, lot.Language = slug, slug, shops[next].Language
+		lot.Slug, lot.Name, lot.Language = strings.ToLower(framework), framework, shops[next].Language
 	}
 
 	s, err := shop.Rent(root, lot, keeper)
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(out, `The %[1]s shop is yours. For now it is a copy of the %[2]s shop.
+	fmt.Fprintf(out, `The %[1]s shop is yours. For now it is a copy of the %[2]s shop, the closest one that is open, and needs the same tools.
 
   1. Rewrite it for %[1]s: shops/%[3]s/%[4]s
-  2. Check its sign: shops/%[3]s/shop.json
+  2. Change its sign, too: in shops/%[3]s/shop.json, "image", "install" and "start" are still those of the %[2]s shop.
   3. Let the customers in: mainstreet visit %[3]s
   4. When they leave happy, send a pull request.
 `, s.Name, shops[next].Name, s.Slug, s.Code)

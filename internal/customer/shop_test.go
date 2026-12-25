@@ -40,6 +40,7 @@ type mistakes struct {
 	trustsAnybody bool   // hands the goods over again without asking for the same order number
 	neverForgets  bool   // remembers sales without a number, too, although their payments are public
 	stumbles      bool   // fails if it can't read a payment
+	sellsHeads    bool   // takes money for a HEAD request
 	impatient     bool   // gives the bank five seconds
 	takesLateAsNo bool   // treats a pending payment as a failed one
 	givesUp       bool   // doesn't ask again when the bank's answer got lost
@@ -92,6 +93,10 @@ func (s *shop) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
+	}
+	if r.Method == http.MethodHead && s.sellsHeads {
+		s.sell(w, r)
+		return
 	}
 	switch r.Method + r.URL.Path {
 	case "GET/menu":

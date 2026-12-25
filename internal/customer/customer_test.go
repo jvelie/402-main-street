@@ -94,6 +94,7 @@ func TestInspectorNoticesMistakes(t *testing.T) {
 		"trusts anybody with a payment":   {mistakes{trustsAnybody: true}, "and another order number"},
 		"never forgets a sale":            {mistakes{neverForgets: true}, "no order number"},
 		"stumbles over nonsense":          {mistakes{stumbles: true}, "500"},
+		"takes money for a HEAD request":  {mistakes{sellsHeads: true}, "HEAD"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

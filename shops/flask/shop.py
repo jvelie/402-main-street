@@ -1,7 +1,7 @@
 import os
 import time
 
-from flask import Flask, jsonify, request
+from flask import Flask, abort, jsonify, request
 from x402.http import FacilitatorConfig, HTTPFacilitatorClientSync, PaymentOption
 from x402.http.middleware.flask import payment_middleware
 from x402.http.types import RouteConfig
@@ -41,6 +41,8 @@ def read_menu():
 
 @app.get("/buy")
 def buy():
+    if request.method == "HEAD":
+        abort(405)  # otherwise HEAD pays, too, but gets no goods
     item = request.args.get("item")
     if item not in menu:
         return jsonify(error="not on the menu"), 400

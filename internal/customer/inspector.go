@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"sync"
 
@@ -20,7 +21,7 @@ var Inspector = Customer{
 	Wants: "one sale for one payment, every time",
 	Rule:  specs + "schemes/exact/scheme_exact.md",
 	visit: func(t *trip) error {
-		for _, together := range [][]func(*trip) error{{crowd}, {twins}, {stranger, nonsense}, spellings} {
+		for _, together := range [][]func(*trip) error{{crowd}, {twins}, {stranger, nonsense, headOnly}, spellings} {
 			if err := t.apart(together); err != nil {
 				return err
 			}
@@ -175,6 +176,21 @@ func nonsense(t *trip) error {
 		if a := t.order("joke", odd); a.status < 400 || a.status >= 500 {
 			return fmt.Errorf("sent %q instead of a payment, and got %s", text, a)
 		}
+	}
+	return nil
+}
+
+// A HEAD request only gets the head of an answer. Some frameworks treat it like any other order.
+func headOnly(t *trip) error {
+	t.note("inspector", "sends a payment with a HEAD request, whose answer never has any goods in it")
+	payment, err := t.sign("joke")
+	if err != nil {
+		return err
+	}
+	a := t.request(t.ctx, http.MethodHead, "/buy?item=joke", func(h http.Header) { h.Set(payment.header, payment.value) })
+	t.note("shop", "%s", a)
+	if t.charges(0) > 0 {
+		return errors.New("paid for a HEAD request, which never gets the goods")
 	}
 	return nil
 }

@@ -21,9 +21,9 @@ go run . visit rails
 ```
 
 1. **Pick a lot.** `go run . list` shows the empty ones. If your framework isn't there, say which open shop is closest to it: `go run . open my-framework your-github-name express`. If there is an [issue](https://github.com/jvelie/402-main-street/issues) for your lot, write there that you're building, so that nobody else builds the same shop.
-2. **Make the shop yours.** It starts as a copy of the shop next door. Rewrite it the way people who know your framework would write it. Everything stays in one folder, such as `shops/rails`.
+2. **Make the shop yours.** It starts as a copy of the closest shop that is open, and needs the same tools until you have changed that. Rewrite it the way people who know your framework would write it, and change its [sign](#the-sign), too. Everything stays in one folder, such as `shops/rails`.
 3. **Let the customers in**, as often as you like. If one of them is unhappy, listen to every word: `go run . visit rails lost`. When all of them are happy, an inspector comes and tries to cheat: two things for one payment.
-4. **Send a pull request.** A machine sends the same customers into your shop. If everything is as your sign says, somebody reads it, and your shop opens with your name on it.
+4. **Send a pull request.** A machine that only has what your sign names sends the same customers into your shop. To try that at home, clone your branch into an empty folder, and visit the shop there. If everything is as your sign says, somebody reads it, and your shop opens with your name on it.
 
 ### What every shop sells
 
@@ -34,6 +34,7 @@ go run . visit rails
 | `GET /buy?item=poem` | One cent: `{"item":"poem","text":"Roses are red, a cent is small. No account, no card, no form at all."}`, after a second and a half, because a good poem takes a moment |
 | `GET /buy?item=song` | The song machine is broken. The shop's own code fails with an error, and nobody pays. |
 | `GET /buy?item=soup` | `400` with `{"error":"not on the menu"}`, and nobody pays |
+| `HEAD /buy?item=joke` | Nobody pays, because the answer to a `HEAD` request never has any goods in it. Many frameworks treat it like `GET`. |
 
 The shop reads four environment variables: `PORT`, `PAY_TO` (the shop's wallet), `NETWORK` and `FACILITATOR_URL` (the bank). It listens on `127.0.0.1`.
 

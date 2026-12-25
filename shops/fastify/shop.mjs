@@ -18,7 +18,7 @@ const menu = {
 
 const till = new x402ResourceServer(new HTTPFacilitatorClient({ url: FACILITATOR_URL })).register(NETWORK, new ExactEvmScheme());
 
-const app = Fastify();
+const app = Fastify({ exposeHeadRoutes: false }); // otherwise HEAD pays, too, but gets no goods
 app.get("/menu", async () => Object.keys(menu));
 
 paymentMiddleware(app, {
