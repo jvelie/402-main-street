@@ -10,7 +10,9 @@ import { menu } from "../../menu";
 const { FACILITATOR_URL, PAY_TO, NETWORK } = process.env;
 
 // The bank checks and collects the payments. If its answer gets lost, ask again: the payment was good a
-// moment ago and nobody else is using it, so if it is used up now, the lost answer was a yes.
+// moment ago and nobody else is using it, so if it is used up now, the lost answer was a yes. (Only the
+// customer could have cancelled it in that second. If you sell something expensive, look for the money
+// on the blockchain.)
 class Bank extends HTTPFacilitatorClient {
   async settle(...payment) {
     try {
@@ -35,7 +37,7 @@ async function sell(request) {
 // payment and gets what they paid for. If they start over with a new payment for the same order number,
 // they don't pay twice. After the sale, only numbered orders are remembered: everything else in a payment
 // becomes public on the blockchain.
-// This memory is for one server. If you have more, keep it in a database they share.
+// This memory is for one process. If you have more, keep it in a database they share.
 const orders = new Map();
 const remember = (shop) => async (request) => {
   const payment = request.headers.get("PAYMENT-SIGNATURE");
@@ -43,7 +45,8 @@ const remember = (shop) => async (request) => {
   try {
     keys = keysOf(payment);
   } catch {
-    return shop(request); // no payment yet, or one that nobody can read
+    request.headers.delete("PAYMENT-SIGNATURE"); // no payment yet, or one that nobody can read
+    return shop(request);
   }
 
   const first = keys.map((key) => orders.get(key)).find(Boolean);
@@ -60,9 +63,16 @@ const remember = (shop) => async (request) => {
 };
 function keysOf(payment) {
   const signed = decodePaymentSignatureHeader(payment);
-  const { from, nonce } = signed.payload.authorization; // together, they exist only once
-  return [(from + nonce).toLowerCase().replaceAll("0x", ""), extractPaymentIdentifier(signed)].filter(Boolean);
+  const { authorization, permit2Authorization } = signed.payload;
+  const key = (authorization.from + authorization.nonce).toLowerCase(); // this exists only once
+  // A bank could read an unusual payment in another way than we do, and then one payment would look like two.
+  const names = [signed, signed.payload, authorization].flatMap(Object.keys).map((name) => name.toLowerCase());
+  const twice = names.length > new Set(names).size; // such as "nonce" and "Nonce"
+  if (twice || permit2Authorization || !/^0x[0-9a-f]{40}0x[0-9a-f]{64}$/.test(key)) throw new Error("unusual payment");
+  return [key, extractPaymentIdentifier(signed)].filter(Boolean);
 }
+
+export const HEAD = () => new Response(null, { status: 405 }); // otherwise HEAD pays, too, but gets no goods
 
 // next.config.mjs lets web pages shop here.
 export const GET = remember(withX402(sell, {

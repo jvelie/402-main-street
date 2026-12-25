@@ -1,10 +1,12 @@
 import asyncio
 import os
+import re
 
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from starlette.datastructures import MutableHeaders
 from x402.extensions.payment_identifier import PAYMENT_IDENTIFIER, declare_payment_identifier_extension, extract_payment_identifier
 from x402.http import FacilitatorConfig, HTTPFacilitatorClient, PaymentOption, decode_payment_signature_header
 from x402.http.middleware.fastapi import PaymentMiddlewareASGI
@@ -33,7 +35,9 @@ menu = {"joke": joke, "poem": poem, "song": song}
 
 
 # The bank checks and collects the payments. If its answer gets lost, ask again: the payment was good a
-# moment ago and nobody else is using it, so if it is used up now, the lost answer was a yes.
+# moment ago and nobody else is using it, so if it is used up now, the lost answer was a yes. (Only the
+# customer could have cancelled it in that second. If you sell something expensive, look for the money
+# on the blockchain.)
 class Bank(HTTPFacilitatorClient):
     async def settle(self, *payment):
         try:
@@ -63,14 +67,15 @@ orders = {}
 # payment and gets what they paid for. If they start over with a new payment for the same order number,
 # they don't pay twice. After the sale, only numbered orders are remembered: everything else in a payment
 # becomes public on the blockchain.
-# This memory is for one server. If you have more, keep it in a database they share.
+# This memory is for one process. If you have more, keep it in a database they share.
 @app.middleware("http")
 async def remember(request: Request, call_next):
     payment = request.headers.get("PAYMENT-SIGNATURE")
     try:
         keys = keys_of(payment)
     except Exception:
-        return await call_next(request)  # no payment yet, or one that nobody can read
+        del MutableHeaders(scope=request.scope)["PAYMENT-SIGNATURE"]  # no payment yet, or one that nobody can read
+        return await call_next(request)
 
     async def serve():
         response = await call_next(request)
@@ -105,12 +110,18 @@ def tidy_up(keys, answer):
 def keys_of(payment):
     signed = decode_payment_signature_header(payment)
     paid = signed.payload["authorization"]
+    key = (paid["from"] + paid["nonce"]).lower()  # this exists only once
+    # A bank could read an unusual payment in another way than we do, and then one payment would look like two.
+    names = [name.lower() for name in [*signed.payload, *paid]]
+    twice = len(names) > len(set(names))  # such as "nonce" and "Nonce"
+    if twice or "permit2Authorization" in signed.payload or not re.fullmatch("0x[0-9a-f]{40}0x[0-9a-f]{64}", key):
+        raise ValueError("unusual payment")
     number = extract_payment_identifier(signed)
-    return [(paid["from"] + paid["nonce"]).lower().replace("0x", "")] + ([number] if number else [])
+    return [key, number] if number else [key]
 
 
 app.add_middleware(  # lets web pages shop here
-    CORSMiddleware, allow_origins=["*"], allow_headers=["PAYMENT-SIGNATURE"], expose_headers=["PAYMENT-REQUIRED", "PAYMENT-RESPONSE"]
+    CORSMiddleware, allow_origins=["*"], allow_headers=["*"], expose_headers=["PAYMENT-REQUIRED", "PAYMENT-RESPONSE"]
 )
 
 

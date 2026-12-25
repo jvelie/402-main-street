@@ -1,6 +1,7 @@
 package customer
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -42,7 +43,7 @@ func TestCustomersNoticeMistakes(t *testing.T) {
 	}{
 		"no mistakes": {mistakes{}, ""},
 		// Version 1 has no order numbers, and its provider has no words for a pending or a used payment.
-		"version 1":                         {mistakes{oldVersion: true}, "dropped dropped-late restarted pending lost"},
+		"version 1":                         {mistakes{oldVersion: true}, "dropped-late restarted pending lost"},
 		"wrong price":                       {mistakes{price: "20000"}, "price"},
 		"a price nobody can pay":            {mistakes{price: "1000001"}, everyoneWhoPays + " friends price refused"},
 		"no name for the coin":              {mistakes{noCoinName: true}, everyoneWhoPays + " price"},
@@ -52,7 +53,7 @@ func TestCustomersNoticeMistakes(t *testing.T) {
 		"ignores a failed payment":          {mistakes{ignoresNo: true}, "refused"},
 		"forgets what it delivered":         {mistakes{forgets: true}, "friends dropped dropped-late restarted"},
 		"starts again while it is busy":     {mistakes{startsAgain: true}, "friends dropped restarted"},
-		"ignores the order number":          {mistakes{ignoresNumber: true}, "friends restarted"},
+		"ignores the order number":          {mistakes{ignoresNumber: true}, "restarted"},
 		"asks the customer to wait":         {mistakes{asksToWait: true}, ""},
 		"gives the bank five seconds":       {mistakes{impatient: true, givesUp: true}, "slow lost"},
 		"takes a pending payment for a no":  {mistakes{takesLateAsNo: true}, "pending"},
@@ -70,6 +71,40 @@ func TestCustomersNoticeMistakes(t *testing.T) {
 					for _, line := range v.Talk {
 						t.Log(line)
 					}
+				}
+			}
+		})
+	}
+}
+
+// The inspector has to find what no customer notices.
+func TestInspectorNoticesMistakes(t *testing.T) {
+	for name, c := range map[string]struct {
+		mistakes mistakes
+		problem  string
+	}{
+		"no mistakes":                     {mistakes{}, ""},
+		"asks the customer to wait":       {mistakes{asksToWait: true}, ""},
+		"starts again while it is busy":   {mistakes{startsAgain: true}, "a joke and a poem for one payment|paid, but got"},
+		"ignores the order number":        {mistakes{ignoresNumber: true}, "paid 2 times for one order number"},
+		"remembers only the order number": {mistakes{onlyNumbers: true}, "capital letters"},
+		"doesn't look at the spelling":    {mistakes{readsLoosely: true}, "capital letters"},
+		"trusts anybody with a payment":   {mistakes{trustsAnybody: true}, "and another order number"},
+		"never forgets a sale":            {mistakes{neverForgets: true}, "no order number"},
+		"stumbles over nonsense":          {mistakes{stumbles: true}, "500"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			b, err := bank.Open()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer b.Close()
+			v := Inspector.Send(t.Context(), openShop(t, b, c.mistakes), b)
+			if v.Happy != (c.problem == "") || !regexp.MustCompile(c.problem).MatchString(v.Problem) {
+				t.Errorf("happy=%t, %q, want %q", v.Happy, v.Problem, c.problem)
+				for _, line := range v.Talk {
+					t.Log(line)
 				}
 			}
 		})

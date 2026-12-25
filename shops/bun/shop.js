@@ -17,7 +17,7 @@ const price = {
   network: NETWORK,
   amount: "10000", // one cent: USDC has six decimals
   asset: "0x036CbD53842c5426634e7929541eC2318f3dCF7e", // USDC on Base Sepolia
-  extra: { name: "USDC", version: "2" }, // the customer signs these with the payment
+  extra: { name: "USDC", version: "2" }, // the customer signs these, too (on Base, USDC is called "USD Coin")
   payTo: PAY_TO,
   maxTimeoutSeconds: 300,
 };
@@ -64,7 +64,11 @@ async function ask(question, payment) {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     // This is our own price, not the copy that came with the payment: customers could have changed that.
-    body: JSON.stringify({ x402Version: 2, paymentPayload: payment, paymentRequirements: price }),
+    body: JSON.stringify({
+      x402Version: 2,
+      paymentPayload: { x402Version: 2, accepted: price, payload: payment },
+      paymentRequirements: price,
+    }),
   });
   const answer = await response.json();
   if (!("isValid" in answer || "success" in answer)) throw new Error(`the bank answers ${response.status}`);
@@ -72,7 +76,8 @@ async function ask(question, payment) {
 }
 
 // If the bank's answer gets lost, or the money is still on its way, ask again. The payment was good a moment
-// ago and nobody else is using it, so if it is used up now, that was us: it's paid.
+// ago and nobody else is using it, so if it is used up now, that was us: it's paid. (Only the customer could
+// have cancelled it in that second. If you sell something expensive, look for the money on the blockchain.)
 async function collect(payment) {
   let receipt = await ask("settle", payment).catch(() => null);
   if (!receipt || receipt.errorReason === "settlement_pending") {
@@ -86,16 +91,20 @@ async function collect(payment) {
 // payment and gets what they paid for. If they start over with a new payment for the same order number,
 // they don't pay twice. After the sale, only numbered orders are remembered: everything else in a payment
 // becomes public on the blockchain.
-// This memory is for one server. If you have more, keep it in a database they share.
+// This memory is for one process. If you have more, keep it in a database they share.
 const orders = new Map();
 async function remember(request) {
   const header = request.headers.get("PAYMENT-SIGNATURE");
   let payment, keys;
   try {
-    payment = unpack(header);
-    const { from, nonce } = payment.payload.authorization; // together, they exist only once
-    const { id } = payment.extensions?.["payment-identifier"]?.info ?? {};
-    keys = [(from + nonce).toLowerCase().replaceAll("0x", "")];
+    const { payload: { signature, authorization }, extensions } = unpack(header);
+    const { from, to, value, validAfter, validBefore, nonce } = authorization;
+    keys = [(from + nonce).toLowerCase()]; // this exists only once
+    // If the bank read a payment in another way than we do, one payment could look like two. So it only gets
+    // these parts of it, and they have to be written as usual.
+    payment = { signature, authorization: { from, to, value, validAfter, validBefore, nonce } };
+    if (!/^0x[0-9a-f]{40}0x[0-9a-f]{64}$/.test(keys[0])) throw new Error("unusual payment");
+    const { id } = extensions?.["payment-identifier"]?.info ?? {};
     if (/^[\w-]{16,128}$/.test(id)) keys.push(id);
   } catch {
     return sell(request); // no payment yet, or one that nobody can read
@@ -114,11 +123,14 @@ async function remember(request) {
   return (await answer).clone();
 }
 
-// Lets web pages shop here.
+// Lets web pages shop here, and see it when something breaks.
 const openToWebPages = (shop) => async (request) => {
-  const response = await shop(request);
+  const response = await shop(request).catch((error) => {
+    console.error(error);
+    return Response.json({ error: "something broke" }, { status: 500 });
+  });
   response.headers.set("Access-Control-Allow-Origin", "*");
-  response.headers.set("Access-Control-Allow-Headers", "PAYMENT-SIGNATURE");
+  response.headers.set("Access-Control-Allow-Headers", "*");
   response.headers.set("Access-Control-Expose-Headers", "PAYMENT-REQUIRED, PAYMENT-RESPONSE");
   return response;
 };
@@ -129,10 +141,10 @@ Bun.serve({
   idleTimeout: 60, // some payments take a while
   routes: {
     "/menu": () => Response.json(Object.keys(menu)),
-    "/buy": { GET: openToWebPages(remember), OPTIONS: openToWebPages(() => new Response(null, { status: 204 })) },
-  },
-  error: (error) => {
-    console.error(error);
-    return Response.json({ error: "something broke" }, { status: 500 });
+    "/buy": {
+      GET: openToWebPages(remember),
+      HEAD: () => new Response(null, { status: 405 }), // otherwise HEAD pays, too, but gets no goods
+      OPTIONS: openToWebPages(async () => new Response(null, { status: 204 })),
+    },
   },
 });

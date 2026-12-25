@@ -6,10 +6,12 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"maps"
 	"net/http"
 	"os"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -19,6 +21,7 @@ import (
 	x402http "github.com/x402-foundation/x402/go/v2/http"
 	"github.com/x402-foundation/x402/go/v2/http/nethttp"
 	evm "github.com/x402-foundation/x402/go/v2/mechanisms/evm/exact/server"
+	"github.com/x402-foundation/x402/go/v2/types"
 )
 
 var menu = map[string]func() (string, error){
@@ -51,6 +54,9 @@ func main() {
 	shop.HandleFunc("GET /menu", func(w http.ResponseWriter, r *http.Request) {
 		send(w, http.StatusOK, []string{"joke", "poem", "song"})
 	})
+	shop.HandleFunc("HEAD /buy", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusMethodNotAllowed) // otherwise HEAD pays, too, but gets no goods
+	})
 	shop.HandleFunc("GET /buy", func(w http.ResponseWriter, r *http.Request) {
 		item := r.URL.Query().Get("item")
 		prepare, ok := menu[item]
@@ -77,6 +83,8 @@ func send(w http.ResponseWriter, status int, body any) {
 
 // patientBank checks and collects the payments. If its answer gets lost, it asks again: the payment was
 // good a moment ago and nobody else is using it, so if it is used up now, the lost answer was a yes.
+// (Only the customer could have cancelled it in that second. If you sell something expensive, look for the
+// money on the blockchain.)
 type patientBank struct{ x402.FacilitatorClient }
 
 func (b patientBank) Settle(ctx context.Context, payment, price []byte) (*x402.SettleResponse, error) {
@@ -95,7 +103,7 @@ func (b patientBank) Settle(ctx context.Context, payment, price []byte) (*x402.S
 // comes back with the same payment and gets what they paid for. If they start over with a new payment
 // for the same order number, they don't pay twice. After the sale, only numbered orders are remembered:
 // everything else in a payment becomes public on the blockchain.
-// This memory is for one server. If you have more, keep it in a database they share.
+// This memory is for one process. If you have more, keep it in a database they share.
 func remember(shop http.Handler) http.Handler {
 	var mu sync.Mutex
 	orders := map[string]*answer{}
@@ -103,6 +111,7 @@ func remember(shop http.Handler) http.Handler {
 		payment := r.Header.Get("PAYMENT-SIGNATURE")
 		keys := keysOf(payment)
 		if len(keys) == 0 { // no payment yet, or one that nobody can read
+			r.Header.Del("PAYMENT-SIGNATURE")
 			shop.ServeHTTP(w, r)
 			return
 		}
@@ -163,26 +172,40 @@ func (a *answer) Header() http.Header         { return a.head }
 func (a *answer) WriteHeader(status int)      { a.status = status }
 func (a *answer) Write(b []byte) (int, error) { return a.body.Write(b) }
 
+var usual = regexp.MustCompile(`^0x[0-9a-f]{40}0x[0-9a-f]{64}$`)
+
 func keysOf(payment string) []string {
-	var signed struct {
-		Payload struct{ Authorization struct{ From, Nonce string } }
-	}
 	raw, err := base64.StdEncoding.DecodeString(payment)
-	if err != nil || json.Unmarshal(raw, &signed) != nil || signed.Payload.Authorization.Nonce == "" {
+	if err != nil {
 		return nil
 	}
-	paid := signed.Payload.Authorization // From and Nonce exist only once together
-	keys := []string{strings.ReplaceAll(strings.ToLower(paid.From+paid.Nonce), "0x", "")}
-	if number, err := paymentidentifier.ExtractPaymentIdentifierFromBytes(raw, true); err == nil && number != "" {
-		keys = append(keys, number)
+	signed, err := types.ToPaymentPayload(raw)
+	if err != nil {
+		return nil
 	}
-	return keys
+	paid, _ := signed.Payload["authorization"].(map[string]any)
+	key := strings.ToLower(fmt.Sprintf("%v%v", paid["from"], paid["nonce"])) // this exists only once
+	// A bank could read an unusual payment in another way than we do, and then one payment would look like two.
+	names := map[string]bool{}
+	for _, part := range []map[string]any{signed.Payload, paid} {
+		for name := range part {
+			names[strings.ToLower(name)] = true
+		}
+	}
+	twice := len(names) < len(signed.Payload)+len(paid) // such as "nonce" and "Nonce"
+	if twice || signed.Payload["permit2Authorization"] != nil || !usual.MatchString(key) {
+		return nil
+	}
+	if number, err := paymentidentifier.ExtractPaymentIdentifier(*signed, true); err == nil && number != "" {
+		return []string{key, number}
+	}
+	return []string{key}
 }
 
 func openToWebPages(shop http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Headers", "PAYMENT-SIGNATURE")
+		w.Header().Set("Access-Control-Allow-Headers", "*")
 		w.Header().Set("Access-Control-Expose-Headers", "PAYMENT-REQUIRED, PAYMENT-RESPONSE")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)

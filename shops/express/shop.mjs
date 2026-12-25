@@ -21,7 +21,9 @@ const menu = {
 };
 
 // The bank checks and collects the payments. If its answer gets lost, ask again: the payment was good a
-// moment ago and nobody else is using it, so if it is used up now, the lost answer was a yes.
+// moment ago and nobody else is using it, so if it is used up now, the lost answer was a yes. (Only the
+// customer could have cancelled it in that second. If you sell something expensive, look for the money
+// on the blockchain.)
 class Bank extends HTTPFacilitatorClient {
   async settle(...payment) {
     try {
@@ -45,12 +47,13 @@ const pay = paymentMiddleware({
 const app = express();
 app.use(cors({ exposedHeaders: ["PAYMENT-REQUIRED", "PAYMENT-RESPONSE"] })); // lets web pages shop here
 app.get("/menu", (req, res) => res.json(Object.keys(menu)));
+app.head("/buy", (req, res) => res.sendStatus(405)); // otherwise HEAD pays, too, but gets no goods
 
 // One order, one payment, one answer. If the connection breaks, the customer comes back with the same
 // payment and gets what they paid for. If they start over with a new payment for the same order number,
 // they don't pay twice. After the sale, only numbered orders are remembered: everything else in a payment
 // becomes public on the blockchain.
-// This memory is for one server. If you have more, keep it in a database they share.
+// This memory is for one process. If you have more, keep it in a database they share.
 const orders = new Map();
 app.use(async (req, res, next) => {
   const payment = req.get("PAYMENT-SIGNATURE");
@@ -58,7 +61,8 @@ app.use(async (req, res, next) => {
   try {
     keys = keysOf(payment);
   } catch {
-    return pay(req, res, next); // no payment yet, or one that nobody can read
+    delete req.headers["payment-signature"]; // no payment yet, or one that nobody can read
+    return pay(req, res, next);
   }
 
   const first = keys.map((key) => orders.get(key)).find(Boolean);
@@ -84,8 +88,13 @@ till.onAfterSettle(async ({ result, transportContext: { request, responseBody, r
 });
 function keysOf(payment) {
   const signed = decodePaymentSignatureHeader(payment);
-  const { from, nonce } = signed.payload.authorization; // together, they exist only once
-  return [(from + nonce).toLowerCase().replaceAll("0x", ""), extractPaymentIdentifier(signed)].filter(Boolean);
+  const { authorization, permit2Authorization } = signed.payload;
+  const key = (authorization.from + authorization.nonce).toLowerCase(); // this exists only once
+  // A bank could read an unusual payment in another way than we do, and then one payment would look like two.
+  const names = [signed, signed.payload, authorization].flatMap(Object.keys).map((name) => name.toLowerCase());
+  const twice = names.length > new Set(names).size; // such as "nonce" and "Nonce"
+  if (twice || permit2Authorization || !/^0x[0-9a-f]{40}0x[0-9a-f]{64}$/.test(key)) throw new Error("unusual payment");
+  return [key, extractPaymentIdentifier(signed)].filter(Boolean);
 }
 
 app.get("/buy", async (req, res) => {

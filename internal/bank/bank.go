@@ -11,22 +11,25 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	x402 "github.com/x402-foundation/x402/go/v2"
+	"github.com/x402-foundation/x402/go/v2/mechanisms/evm"
 	exact "github.com/x402-foundation/x402/go/v2/mechanisms/evm/exact/facilitator"
 	exactv1 "github.com/x402-foundation/x402/go/v2/mechanisms/evm/exact/v1/facilitator"
 )
 
 // Trouble is what goes wrong at the bank for one customer. The zero value is an ordinary day.
 type Trouble struct {
-	Closed  bool          // the bank answers 503
-	Broke   bool          // the customer's money is gone by the time the shop collects it
-	Takes   time.Duration // how long a payment takes to be confirmed
-	Pending bool          // the first confirmation is late, so the bank first answers settlement_pending
-	BadLine bool          // the first answer about collecting the money gets lost, the second arrives, and so on
+	Closed   bool          // the bank answers 503
+	Broke    bool          // the customer's money is gone by the time the shop collects it
+	Takes    time.Duration // how long a payment takes to be confirmed
+	Pending  bool          // the first confirmation is late, so the bank first answers settlement_pending
+	BadLine  bool          // the first answer about collecting the money gets lost, the second arrives, and so on
+	Generous bool          // the bank overlooks small mistakes in a payment, like some real ones do
 }
 
 // Call is one question a shop asked the bank.
@@ -170,6 +173,9 @@ func (b *Bank) desk(what string, answer func(context.Context, question) (any, st
 			reply(w, http.StatusServiceUnavailable, map[string]string{"error": "the bank is closed"})
 			return
 		}
+		if trouble.Generous {
+			q.Payload = tidy(q.Payload)
+		}
 
 		// A payment that is on its way doesn't stop because the shop hangs up.
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), time.Minute)
@@ -215,6 +221,36 @@ func (b *Bank) settle(ctx context.Context, q question) (any, string) {
 		no.ErrorReason, no.ErrorMessage, no.Transaction = known.ErrorReason, known.ErrorMessage, known.Transaction
 	}
 	return no, "not paid, " + no.ErrorReason
+}
+
+// tidy reads a payment like banks that are less strict than the official Go code. The official code in Python
+// ignores spaces in a nonce, and the one in TypeScript adds a zero that is missing at the start. Many programs
+// don't care about capital letters in names. If there are two authorizations, the official code only looks at
+// the one for Permit2.
+func tidy(payload json.RawMessage) json.RawMessage {
+	var p struct {
+		Version  int             `json:"x402Version"`
+		Accepted json.RawMessage `json:"accepted"`
+		Payload  struct {
+			Signature     string                         `json:"signature"`
+			Authorization evm.ExactEIP3009Authorization  `json:"authorization"`
+			Permit2       *evm.ExactEIP3009Authorization `json:"permit2Authorization,omitempty"`
+		} `json:"payload"`
+	}
+	if json.Unmarshal(payload, &p) != nil {
+		return payload
+	}
+	signed := &p.Payload.Authorization
+	if p.Payload.Permit2 != nil {
+		*signed, p.Payload.Permit2 = *p.Payload.Permit2, nil
+	}
+	digits := strings.TrimPrefix(strings.ReplaceAll(signed.Nonce, " ", ""), "0x")
+	signed.Nonce = "0x" + strings.Repeat("0", max(0, 64-len(digits))) + digits
+	tidied, err := json.Marshal(p)
+	if err != nil {
+		return payload
+	}
+	return tidied
 }
 
 func reply(w http.ResponseWriter, status int, body any) {

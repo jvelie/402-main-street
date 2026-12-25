@@ -21,11 +21,15 @@ func list(root string, out io.Writer) error {
 	}
 	fmt.Fprintln(out, "Open shops")
 	for _, s := range shops {
-		fmt.Fprintf(out, "  %-14s %-24s %s\n", s.Slug, s.Name, s.Describe())
+		fmt.Fprintf(out, "  %-19s %-19s %s", s.Slug, s.Name, s.Describe())
+		if n := len(s.Unhappy); n > 0 {
+			fmt.Fprintf(out, " (%d unhappy customers)", n)
+		}
+		fmt.Fprintln(out)
 	}
 	fmt.Fprintln(out, "\nEmpty lots")
 	for _, l := range lots {
-		fmt.Fprintf(out, "  %-14s %-24s %s\n", l.Slug, l.Name, l.Language)
+		fmt.Fprintf(out, "  %-19s %-19s %s\n", l.Slug, l.Name, l.Language)
 	}
 	return nil
 }
@@ -37,9 +41,15 @@ func customers(out io.Writer) error {
 			group = c.Group
 			fmt.Fprintf(out, "\n%s\n", group)
 		}
-		fmt.Fprintf(out, "  %-12s %s\n%15s%s\n%15sWants: %s.\n", c.ID, c.Name, "", c.Story, "", c.Wants)
+		introduce(c, out)
 	}
+	fmt.Fprintln(out, "\nWhen everybody is happy")
+	introduce(customer.Inspector, out)
 	return nil
+}
+
+func introduce(c customer.Customer, out io.Writer) {
+	fmt.Fprintf(out, "  %-12s %s\n%15s%s\n%15sWants: %s.\n", c.ID, c.Name, "", c.Story, "", c.Wants)
 }
 
 // open lets somebody open a shop. For a framework that is not on the list of empty lots, they say

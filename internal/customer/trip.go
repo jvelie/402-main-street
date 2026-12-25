@@ -57,17 +57,12 @@ const patience = 20 * time.Second
 
 // Send sends the customer to a shop that uses this bank.
 func (c Customer) Send(ctx context.Context, shop Shop, b *bank.Bank) Visit {
-	t := &trip{ctx: ctx, shop: shop, bank: b, start: time.Now(), web: &http.Client{Transport: &http.Transport{}},
-		bell: map[string]time.Time{}}
-	defer t.web.CloseIdleConnections()
-
+	t := newTrip(ctx, shop, b)
 	v := Visit{Customer: c.ID, Happy: true}
 	if err := c.visit(t); err != nil {
 		v.Happy, v.Problem = false, err.Error()
 	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	v.Talk = slices.Clone(t.talk) // a slow shop may still be talking to the bank
+	v.Talk = t.heard()
 	return v
 }
 
@@ -84,6 +79,19 @@ type trip struct {
 	mu   sync.Mutex
 	talk []Line
 	bell map[string]time.Time // when the bank first answered a question about this customer
+}
+
+func newTrip(ctx context.Context, shop Shop, b *bank.Bank) *trip {
+	return &trip{ctx: ctx, shop: shop, bank: b, start: time.Now(), web: &http.Client{Transport: &http.Transport{}},
+		bell: map[string]time.Time{}}
+}
+
+// heard ends the trip and returns everything that was said. A slow shop may still be talking to the bank.
+func (t *trip) heard() []Line {
+	t.web.CloseIdleConnections()
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return slices.Clone(t.talk)
 }
 
 func (t *trip) note(who, format string, args ...any) {
@@ -186,6 +194,19 @@ func (t *trip) comeBack(item string, p *payment) answer {
 		}
 		t.wait(moment)
 	}
+}
+
+// orderAndMeanwhile orders something that takes a while, and does something else while the shop is busy with it.
+func (t *trip) orderAndMeanwhile(item string, p *payment, do func()) answer {
+	var a answer
+	var both sync.WaitGroup
+	both.Go(func() { a = t.order(item, p) })
+	both.Go(func() {
+		t.until(whileMaking)
+		do()
+	})
+	both.Wait()
+	return a
 }
 
 // busy tells whether the shop is still working on the order, and when the customer should ask again.

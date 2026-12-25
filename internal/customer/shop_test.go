@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -32,6 +34,11 @@ type mistakes struct {
 	startsAgain   bool   // doesn't notice that it is still working on an order that comes in again
 	asksToWait    bool   // says "come back in a second" while it is working on it (not a mistake either)
 	ignoresNumber bool   // doesn't notice a new payment for an order it knows
+	onlyNumbers   bool   // remembers the number of an order, but not its payment
+	readsLoosely  bool   // takes a nonce as it comes, without a look at how it is written
+	trustsAnybody bool   // hands the goods over again without asking for the same order number
+	neverForgets  bool   // remembers sales without a number, too, although their payments are public
+	stumbles      bool   // fails if it can't read a payment
 	impatient     bool   // gives the bank five seconds
 	takesLateAsNo bool   // treats a pending payment as a failed one
 	givesUp       bool   // doesn't ask again when the bank's answer got lost
@@ -106,58 +113,114 @@ func (s *shop) sell(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Only an order with a number is remembered. The rest of a payment becomes public on the chain.
-	if key := number(signed); key != "" && !s.forgets {
-		request := r.URL.String() + signed
-		if s.ignoresNumber {
-			key = request
-		}
-		s.mu.Lock()
-		earlier, d := s.done[key], &delivery{request: request, ready: make(chan struct{})}
+	keys, ok := s.keysOf(signed)
+	switch {
+	case !ok && s.stumbles:
+		send(w, 500, map[string]string{"error": "something broke"})
+		return
+	case !ok:
+		s.ask(w, "unreadable payment")
+		return
+	case s.forgets:
+		s.serve(w, r, signed)
+		return
+	}
+
+	request := r.URL.String()
+	if !s.trustsAnybody {
+		request += signed
+	}
+	s.mu.Lock()
+	var earlier *delivery
+	for _, key := range keys {
 		if earlier == nil {
-			s.done[key] = d
-		}
-		s.mu.Unlock()
-		if earlier != nil {
-			if earlier.request != request && !s.startsAgain {
-				send(w, 409, map[string]string{"error": "there is another payment for this order"})
-				return
-			}
-			select {
-			case <-earlier.ready:
-			default:
-				if s.startsAgain {
-					break
-				}
-				if s.asksToWait {
-					w.Header().Set("Retry-After", "1")
-					send(w, 409, map[string]string{"error": "still working on it"})
-					return
-				}
-				<-earlier.ready
-			}
-			if earlier.write != nil {
-				earlier.write(w)
-				return
-			}
-		} else {
-			defer close(d.ready)
-			defer func() {
-				if d.write == nil { // not sold, so the customer may try again
-					s.mu.Lock()
-					delete(s.done, key)
-					s.mu.Unlock()
-				}
-			}()
-			d.write = s.serve(w, r, signed)
-			return
+			earlier = s.done[key]
 		}
 	}
-	s.serve(w, r, signed)
+	d := &delivery{request: request, ready: make(chan struct{})}
+	if earlier == nil {
+		for _, key := range keys {
+			s.done[key] = d
+		}
+	}
+	s.mu.Unlock()
+
+	if earlier == nil {
+		d.write = s.serve(w, r, signed)
+		// Only a sale with a number is remembered. The rest of a payment becomes public on the blockchain.
+		if d.write == nil || number(signed) == "" && !s.neverForgets {
+			s.mu.Lock()
+			for _, key := range keys {
+				delete(s.done, key)
+			}
+			s.mu.Unlock()
+		}
+		close(d.ready)
+		return
+	}
+	if earlier.request != request && !s.startsAgain {
+		send(w, 409, map[string]string{"error": "this payment or order number is already in use"})
+		return
+	}
+	select {
+	case <-earlier.ready:
+	default:
+		switch {
+		case s.startsAgain:
+			s.serve(w, r, signed)
+			return
+		case s.asksToWait:
+			w.Header().Set("Retry-After", "1")
+			send(w, 409, map[string]string{"error": "still working on it"})
+			return
+		}
+		<-earlier.ready
+	}
+	if earlier.write == nil {
+		s.serve(w, r, signed)
+		return
+	}
+	earlier.write(w)
+}
+
+var usual = regexp.MustCompile(`^0x[0-9a-f]{40}0x[0-9a-f]{64}$`)
+
+// keysOf finds what makes an order different from all others: its payment, and its number if it has one.
+func (s *shop) keysOf(signed string) ([]string, bool) {
+	text, _ := base64.StdEncoding.DecodeString(signed)
+	var p struct{ Payload map[string]any }
+	if json.Unmarshal(text, &p) != nil {
+		return nil, false
+	}
+	authorization, _ := p.Payload["authorization"].(map[string]any)
+	from, _ := authorization["from"].(string)
+	nonce, _ := authorization["nonce"].(string)
+	payment := from + nonce
+	if !s.readsLoosely {
+		payment = strings.ToLower(payment)
+		names := map[string]bool{}
+		for _, part := range []map[string]any{p.Payload, authorization} {
+			for name := range part {
+				names[strings.ToLower(name)] = true
+			}
+		}
+		twice := len(names) < len(p.Payload)+len(authorization) // such as "nonce" and "Nonce"
+		if twice || p.Payload["permit2Authorization"] != nil || !usual.MatchString(payment) {
+			return nil, false
+		}
+	}
+	var keys []string
+	if !s.onlyNumbers {
+		keys = append(keys, payment)
+	}
+	if id := number(signed); id != "" && !s.ignoresNumber {
+		keys = append(keys, id)
+	}
+	return keys, true
 }
 
 // serve checks the payment, prepares the order, collects the money and hands over the goods.
-// It returns a way to hand them over again, if they were sold.
+// It returns a way to hand them over again, or nil if nothing was sold.
 func (s *shop) serve(w http.ResponseWriter, r *http.Request, signed string) func(http.ResponseWriter) {
 	if s.broken {
 		send(w, 503, map[string]string{"error": "closed for good"})

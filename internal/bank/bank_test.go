@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -199,6 +200,21 @@ func TestTroubles(t *testing.T) {
 			t.Errorf("second answer: %+v", second)
 		}
 	})
+	t.Run("generous", func(t *testing.T) {
+		b := openBank(t)
+		payer, payment := sign(t, price())
+		b.OpenAccount(payer, nil)
+		signed := payment.Payload["authorization"].(map[string]any)
+		nonce := signed["nonce"].(string)
+		signed["nonce"] = nonce[:9] + " " + nonce[9:]
+		if got, _ := b.ask(t, "verify", payment, price()); got.IsValid {
+			t.Errorf("a strict bank took a nonce with a space in it: %+v", got)
+		}
+		b.Trouble(payer, Trouble{Generous: true})
+		if got, _ := b.ask(t, "verify", payment, price()); !got.IsValid {
+			t.Errorf("a generous bank didn't: %+v", got)
+		}
+	})
 	t.Run("bad line", func(t *testing.T) {
 		b := openBank(t)
 		payer, payment := sign(t, price())
@@ -214,4 +230,25 @@ func TestTroubles(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestTidy(t *testing.T) {
+	usual := "0x0a" + strings.Repeat("0b", 31)
+	for name, signed := range map[string]string{
+		"nothing to do":      `{"authorization":{"nonce":"` + usual + `"}}`,
+		"spaces":             `{"authorization":{"nonce":" 0x0a 0b` + strings.Repeat("0b", 30) + `"}}`,
+		"a missing zero":     `{"authorization":{"nonce":"0xa` + strings.Repeat("0b", 31) + `"}}`,
+		"capital letters":    `{"authorization":{"nonce":"another","Nonce":"` + usual + `"}}`,
+		"two authorizations": `{"authorization":{"nonce":"another"},"permit2Authorization":{"nonce":"` + usual + `"}}`,
+	} {
+		tidied := string(tidy([]byte(`{"payload":` + signed + `}`)))
+		if !strings.Contains(tidied, `"nonce":"`+usual+`"`) || strings.Contains(tidied, "permit2") {
+			t.Errorf("%s: %s", name, tidied)
+		}
+	}
+	for _, odd := range []string{`[]`, `{"payload":7}`, `{"payload":{"authorization":{"nonce":7}}}`, `not JSON`} {
+		if got := string(tidy([]byte(odd))); got != odd {
+			t.Errorf("%s became %s", odd, got)
+		}
+	}
 }

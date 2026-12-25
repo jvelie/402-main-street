@@ -158,20 +158,17 @@ var All = []Customer{
 	},
 	{
 		ID: "friends", Group: Trouble, Name: "Shares a payment with a friend",
-		Story: "Two friends think that one payment is enough for both. They order a joke and a poem at the same moment, while the line between the shop and the bank is bad.",
+		Story: "Two friends think that one payment is enough for both. One orders a poem, and while the shop is busy with it, the other one orders a joke. The line between the shop and the bank is bad, too.",
 		Wants: "the shop to notice, because two things don't cost one cent",
 		Rule:  docs + "guides/testing-your-x402-resource",
 		visit: func(t *trip) error {
-			payment, err := t.sign("joke")
+			payment, err := t.sign("poem")
 			if err != nil {
 				return err
 			}
 			t.trouble(bank.Trouble{BadLine: true})
-			var joke, poem answer
-			var friends sync.WaitGroup
-			friends.Go(func() { joke = t.order("joke", payment) })
-			friends.Go(func() { poem = t.order("poem", payment) })
-			friends.Wait()
+			var joke answer
+			poem := t.orderAndMeanwhile("poem", payment, func() { joke = t.order("joke", payment) })
 			if joke.has("joke") && poem.has("poem") {
 				return errors.New("got the joke and the poem for one cent")
 			}
@@ -370,13 +367,14 @@ var All = []Customer{
 	},
 }
 
-// Find returns the customer with an ID.
+// Find returns the customer with an ID, or the inspector.
 func Find(id string) (Customer, bool) {
-	i := slices.IndexFunc(All, func(c Customer) bool { return c.ID == id })
-	if i < 0 {
-		return Customer{}, false
+	for _, c := range append(slices.Clone(All), Inspector) {
+		if c.ID == id {
+			return c, true
+		}
 	}
-	return All[i], true
+	return Customer{}, false
 }
 
 // shows checks that a browser would let a page on another website see an answer and one of its headers.

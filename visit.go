@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -29,9 +30,10 @@ type walk struct {
 // day is what happened in one shop.
 type day struct {
 	shop.Shop
-	Files  map[string]string `json:"files,omitempty"` // the shop's code
-	Visits []customer.Visit  `json:"visits"`
-	Closed string            `json:"closed,omitempty"` // why the shop didn't open
+	Files      map[string]string `json:"files,omitempty"` // the shop's code
+	Visits     []customer.Visit  `json:"visits"`
+	Inspection *customer.Visit   `json:"inspection,omitempty"` // only if everybody left happy
+	Closed     string            `json:"closed,omitempty"`     // why the shop didn't open
 }
 
 func visit(ctx context.Context, root string, args []string, out io.Writer) error {
@@ -111,6 +113,9 @@ func write(file, root string, days []day) error {
 	if err != nil {
 		return err
 	}
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		return err
+	}
 	return os.WriteFile(file, append(raw, '\n'), 0o644)
 }
 
@@ -146,11 +151,19 @@ func spendDay(ctx context.Context, s shop.Shop, who []customer.Customer) day {
 	defer open.Close()
 
 	d := day{Shop: s}
+	address := customer.Shop{URL: open.URL, PayTo: shop.PayTo}
+	happy := 0
 	for _, c := range who {
 		if ctx.Err() != nil {
-			break
+			return d
 		}
-		d.Visits = append(d.Visits, c.Send(ctx, customer.Shop{URL: open.URL, PayTo: shop.PayTo}, b))
+		v := c.Send(ctx, address, b)
+		d.Visits = append(d.Visits, v)
+		happy += b2i(v.Happy)
+	}
+	if happy == len(customer.All) {
+		v := customer.Inspector.Send(ctx, address, b)
+		d.Inspection = &v
 	}
 	return d
 }
@@ -162,8 +175,12 @@ func (d day) print(out io.Writer, everyWord bool) int {
 		fmt.Fprintf(out, "! did not open: %s\n", d.Closed)
 		return 1
 	}
+	visits := d.Visits
+	if d.Inspection != nil {
+		visits = append(slices.Clone(visits), *d.Inspection)
+	}
 	surprises, happy := 0, 0
-	for _, v := range d.Visits {
+	for i, v := range visits {
 		c, _ := customer.Find(v.Customer)
 		reason, known := d.Unhappy[v.Customer]
 		surprise := v.Happy == known
@@ -172,10 +189,10 @@ func (d day) print(out io.Writer, everyWord bool) int {
 			mark = "!"
 			surprises++
 		}
-		if v.Happy {
-			happy++
-		} else {
+		if !v.Happy {
 			mood = "UNHAPPY"
+		} else if i < len(d.Visits) {
+			happy++
 		}
 		fmt.Fprintf(out, "%s %-8s %-12s %s\n", mark, mood, v.Customer, c.Name)
 		if !v.Happy {

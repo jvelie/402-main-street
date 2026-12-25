@@ -44,9 +44,9 @@ func TestRealStreet(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	open := map[string]bool{}
+	complete := map[string]bool{}
 	for _, s := range shops {
-		open[s.Slug] = true
+		complete[s.Slug] = len(s.Unhappy) == 0
 	}
 	lots, err := shop.EmptyLots(".", nil)
 	if err != nil {
@@ -54,8 +54,8 @@ func TestRealStreet(t *testing.T) {
 	}
 	seen := map[string]bool{}
 	for _, l := range lots {
-		if l.Name == "" || l.Language == "" || seen[l.Slug] || !open[l.From] {
-			t.Errorf("empty lot %+v: it needs a name, a language, its own slug, and an open shop to start from", l)
+		if l.Name == "" || l.Language == "" || seen[l.Slug] || !complete[l.From] {
+			t.Errorf("empty lot %+v: it needs a name, a language, its own slug, and a shop with only happy customers to start from", l)
 		}
 		seen[l.Slug] = true
 	}
