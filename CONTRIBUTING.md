@@ -11,7 +11,7 @@ There are four ways to help, from big to small:
 
 ## Open a shop
 
-You need git, whatever your framework needs, and [Go](https://go.dev/dl/) for the customers. If you don't want to install Go, take the [finished program](https://github.com/jvelie/402-main-street/releases/latest) and use `mainstreet` in place of `go run .`.
+You need git, whatever your framework needs, and [Go](https://go.dev/dl/) for the customers. If you don't want to install Go, unpack the [finished program](https://github.com/jvelie/402-main-street/releases/latest) in the folder `402-main-street`, and use `./mainstreet` in place of `go run .`.
 
 ```
 git clone https://github.com/jvelie/402-main-street
@@ -22,14 +22,15 @@ go run . visit rails
 
 1. **Pick a lot.** `go run . list` shows the empty ones. If your framework isn't there, say which open shop is closest to it: `go run . open my-framework your-github-name express`. If there is an [issue](https://github.com/jvelie/402-main-street/issues) for your lot, write there that you're building, so that nobody else builds the same shop.
 2. **Make the shop yours.** It starts as a copy of the closest shop that is open, and needs the same tools until you have changed that. Rewrite it the way people who know your framework would write it, and change its [sign](#the-sign), too. Everything stays in one folder, such as `shops/rails`.
-3. **Let the customers in**, as often as you like. If one of them is unhappy, listen to every word: `go run . visit rails lost`. When all of them are happy, an inspector comes and tries to cheat: two things for one payment.
-4. **Send a pull request.** A machine that only has what your sign names sends the same customers into your shop. To try that at home, clone your branch into an empty folder, and visit the shop there. If everything is as your sign says, somebody reads it, and your shop opens with your name on it.
+3. **Let the customers in**, as often as you like. If one of them is unhappy, listen to every word: `go run . visit rails lost`. What your shop printed is in `shops/rails/shop.log`. When all of them are happy, an inspector comes and tries to cheat: two things for one payment, or one for none.
+4. **Send a pull request.** A machine that only has what your sign names sends the same customers into your shop. If it's your first pull request here, the machine waits until one of us lets it start. To try the same at home, clone your branch into an empty folder, and visit the shop there. If everything is as your sign says, somebody reads it, and your shop opens with your name on it.
 
 ### What every shop sells
 
 | Request | Answer |
 |---|---|
 | `GET /menu` | Free: `["joke","poem","song"]` |
+| `GET /buy?item=joke` without a payment | `402` and a price notice: one cent for `PAY_TO` on `NETWORK`, and nobody has to sign a payment that is good for more than an hour |
 | `GET /buy?item=joke` | One cent: `{"item":"joke","text":"Why don't jokes take credit cards? The fee is bigger than the punchline."}` |
 | `GET /buy?item=poem` | One cent: `{"item":"poem","text":"Roses are red, a cent is small. No account, no card, no form at all."}`, after a second and a half, because a good poem takes a moment |
 | `GET /buy?item=song` | The song machine is broken. The shop's own code fails with an error, and nobody pays. |
@@ -37,6 +38,13 @@ go run . visit rails
 | `HEAD /buy?item=joke` | Nobody pays, because the answer to a `HEAD` request never has any goods in it. Many frameworks treat it like `GET`. |
 
 The shop reads four environment variables: `PORT`, `PAY_TO` (the shop's wallet), `NETWORK` and `FACILITATOR_URL` (the bank). It listens on `127.0.0.1`.
+
+### Things that are good to know
+
+- **There is no x402 package for your framework?** That's why your shop is needed. The official packages have a part that works without any framework: `x402HTTPResourceServer` in JavaScript, and `x402HTTPResourceServerSync` in Python. Or take the payments by hand, like the Bun shop. x402 needs three headers and two questions to the bank.
+- **The same order comes again?** That's what most of the bad luck comes down to. Let the customer wait for the first answer, and give them the same one. [Here is the rule](docs/design.md#decisions). If your framework works with threads, look at the Sinatra shop.
+- **Your framework can't let them wait?** Answer `409` or `503` with a `Retry-After` header, and the customers come back a moment later. But a simple program, which sends back neither the ticket nor an order number, only gets its goods while the shop still works on them. So waiting is better.
+- **Is there a cache on the way?** It must not keep the goods or the price notice for somebody else. Leave `public` out of `Cache-Control`.
 
 ### The sign
 

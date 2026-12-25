@@ -14,7 +14,9 @@ An example from the docs shows a good day: somebody pays and gets a joke. We als
 
 They are all honest, and they all want the same: get what they paid for, and pay once.
 
-We built nine shops exactly as the official quickstarts show, and 13 to 15 of the 18 customers left happy ([the numbers](docs/design.md#the-problem)). A shop on this street is finished when all 18 do. Then an inspector comes and tries to cheat: two things for one payment.
+We built nine shops exactly as the official quickstarts show, and 12 to 15 of the 18 customers left happy ([the numbers](docs/design.md#the-problem)). A shop on this street is finished when all 18 do. Then an inspector comes and tries to cheat: two things for one payment, or one for none.
+
+That doesn't cover every bad day. [What the shops and the customers can't do](docs/design.md#what-it-cant-do) is written down, too.
 
 ## See it yourself
 
@@ -44,8 +46,8 @@ There are smaller jobs, too. Some shops still have [a few unhappy customers](CON
 
 | Folder | |
 |---|---|
-| `shops` | The shops. Each one is complete, and doesn't need anything else from here. |
-| `internal/bank` | The pretend bank, which x402 calls a facilitator. It is the official x402 code on top of a pretend blockchain, so it can be slow, broke or closed when we want it to. |
+| `shops` | The shops. Each one is a folder that doesn't need anything else from here. |
+| `internal/bank` | The pretend bank, which x402 calls a facilitator. It is the official x402 code on top of a pretend blockchain, so it can be slow or closed, or lose an answer, when we want it to. |
 | `internal/customer` | The customers and their bad luck |
 | `internal/shop` | Opens and closes the shops |
 | `page` | The web page |
