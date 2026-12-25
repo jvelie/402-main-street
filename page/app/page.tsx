@@ -5,14 +5,16 @@ import { Reason } from "../parts/reason";
 import { type Customer, type Lot, type Shop, day, happy, REPO, street } from "../street";
 
 export default async function Home() {
-  const { date, customers, shops, lots } = await street();
+  const { customers, shops, lots } = await street();
+  const last = shops.map((shop) => shop.date ?? "").reduce((a, b) => (a > b ? a : b), "");
   return (
     <main>
       <section className="intro">
         <h1>The same one&#8209;cent shop, in every web framework</h1>
         <p>
-          With x402, a web shop can charge a single cent, without accounts or cards. Find your framework, copy a small
-          shop that works, and build your own from there.
+          With <a href="https://www.x402.org">x402</a>, a web shop can charge a single cent, without accounts or cards.
+          The customer&rsquo;s program pays it in USDC, a digital dollar. Find your framework, copy a small shop that
+          works, and build your own from there.
         </p>
       </section>
 
@@ -24,10 +26,16 @@ export default async function Home() {
               <span className="hidden">{shop.name}, </span>
               <span className="plate">
                 {shop.language}{" "}
-                <b>
-                  {happy(shop)}/{customers.length}
-                </b>
-                <span className="hidden"> customers left happy</span>
+                {shop.date ? (
+                  <>
+                    <b>
+                      {happy(shop)}/{customers.length}
+                    </b>
+                    <span className="hidden"> customers left happy</span>
+                  </>
+                ) : (
+                  <b>not visited</b>
+                )}
               </span>
             </Link>
           </li>
@@ -44,8 +52,8 @@ export default async function Home() {
         </li>
       </ul>
       <p className="legend">
-        Every window is a customer. <i className="lit" /> left happy, <i className="dark" /> not yet. All shops were
-        visited on {day(date)}.
+        Every window is a customer. <i className="lit" /> left happy, <i className="dark" /> not yet.
+        {last && ` The last visit was on ${day(last)}.`}
       </p>
 
       <Customers customers={customers} />
@@ -63,7 +71,7 @@ function Customers({ customers }: { customers: Customer[] }) {
       <p>
         The same {customers.length} customers go into every shop. They are honest, but some of them have bad luck, and
         that is where money gets lost. When all of them are happy, an inspector comes and tries to cheat: two things for
-        one payment.
+        one payment, or one for none.
       </p>
       {groups.map((group) => (
         <div key={group} className="group">

@@ -11,8 +11,8 @@ export function LotPage({ lot, next, customers }: { lot: Lot; next: Shop; custom
           <h1>x402 payments in {lot.name}</h1>
           <p>
             There is no {lot.name} shop yet. The closest one is <Link href={`/${next.slug}/`}>{next.name}</Link> (
-            {next.language}), where {happy(next)} of {customers.length} customers leave happy. Copy that one for your
-            own project, or be the one who opens this shop for everybody after you.
+            {next.language}){next.date && `, where ${happy(next)} of ${customers.length} customers leave happy`}. Copy
+            that one for your own project, or be the one who opens this shop for everybody after you.
           </p>
         </div>
         <div className="street">

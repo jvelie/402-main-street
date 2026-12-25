@@ -16,9 +16,9 @@ export async function generateStaticParams() {
 }
 
 async function find({ params }: Props) {
-  const [{ shop: slug }, { shops, lots, customers }] = await Promise.all([params, street()]);
+  const [{ shop: slug }, { shops, lots, customers, inspector }] = await Promise.all([params, street()]);
   const lot = lots.find((lot) => lot.slug === slug);
-  return { lot, customers, shop: shops.find((shop) => shop.slug === (lot?.from ?? slug))! };
+  return { lot, customers, inspector, shop: shops.find((shop) => shop.slug === (lot?.from ?? slug))! };
 }
 
 export async function generateMetadata(props: Props): Promise<Metadata> {
@@ -36,26 +36,28 @@ export async function generateMetadata(props: Props): Promise<Metadata> {
 }
 
 export default async function ShopPage(props: Props) {
-  const { shop, lot, customers } = await find(props);
+  const { shop, lot, customers, inspector } = await find(props);
   if (lot) return <LotPage lot={lot} next={shop} customers={customers} />;
   const files = Object.entries(shop.files).sort(
     ([a], [b]) => Number(b === shop.code) - Number(a === shop.code) || a.localeCompare(b),
   );
-  const visits = new Map((shop.visits ?? []).map((visit) => [visit.customer, visit]));
+  const visits = new Map(shop.visits.map((visit) => [visit.customer, visit]));
   return (
     <main className="shop">
       <section className="front">
         <div>
           <h1>x402 payments in {shop.name}</h1>
           <p>
-            A small shop that sells jokes for one cent, {kit(shop)}. On {day(shop.date)},{" "}
-            {shop.visits ? (
+            A small shop that sells jokes for one cent, {kit(shop)}.{" "}
+            {!shop.date ? (
+              <>The customers couldn&rsquo;t visit it the last time.</>
+            ) : shop.closed ? (
+              <>On {day(shop.date)}, it didn&rsquo;t open.</>
+            ) : (
               <>
-                {happy(shop)} of {customers.length} customers left happy
+                On {day(shop.date)}, {happy(shop)} of {customers.length} customers left happy
                 {shop.inspection?.happy && ", and the inspector found nothing wrong"}.
               </>
-            ) : (
-              <>it didn&rsquo;t open.</>
             )}
           </p>
           <p>
@@ -99,7 +101,9 @@ export default async function ShopPage(props: Props) {
                 <details>
                   <summary>
                     <b>{customer.name}</b>{" "}
-                    {visit?.happy ? (
+                    {!visit ? (
+                      "couldn\u2019t come."
+                    ) : visit.happy ? (
                       "left happy."
                     ) : (
                       <Reason text={shop.unhappy?.[customer.id] ?? "didn\u2019t leave happy."} />
@@ -125,7 +129,7 @@ export default async function ShopPage(props: Props) {
                     <Reason text={shop.unhappy?.inspector ?? "found something."} />
                   )}
                 </summary>
-                <p>Only comes when all customers are happy, and tries to cheat: two things for one payment.</p>
+                <p>{inspector.story}</p>
                 <Talk visit={shop.inspection} />
               </details>
             </li>
@@ -164,6 +168,8 @@ function Talk({ visit }: { visit: Visit }) {
 }
 
 function Run({ shop }: { shop: Shop }) {
+  const unhappy = Object.keys(shop.unhappy ?? {}).length;
+  const plug = Object.values(shop.files).some((text) => text.includes(":loopback"));
   const commands = [shop.install, shop.start]
     .filter((command) => command !== undefined)
     .map((command) => command.join(" ").replaceAll("{port}", "4020"));
@@ -181,7 +187,7 @@ function Run({ shop }: { shop: Shop }) {
         </div>
         <div>
           <dt>PAY_TO</dt>
-          <dd>the address of your wallet, where the cents arrive</dd>
+          <dd>the address of your wallet, where the cents arrive as USDC, a digital dollar</dd>
         </div>
         <div>
           <dt>NETWORK</dt>
@@ -204,9 +210,16 @@ function Run({ shop }: { shop: Shop }) {
           </div>
         ))}
       </dl>
+      {unhappy > 0 && (
+        <p>
+          <b>Not ready for real money:</b> {unhappy} customers still leave this shop unhappy. When a connection breaks,
+          some of them pay for nothing, or pay twice.
+        </p>
+      )}
       <p>
         For real money on Base, set NETWORK to <code>eip155:8453</code> and FACILITATOR_URL to a{" "}
-        <a href="https://docs.x402.org/dev-tools/facilitators">provider for real payments</a>.
+        <a href="https://docs.x402.org/dev-tools/facilitators">provider for real payments</a>. Take one that
+        doesn&rsquo;t need a key, because the shop doesn&rsquo;t send any.
         {shop.made === "by hand" && (
           <>
             {" "}
@@ -214,8 +227,11 @@ function Run({ shop }: { shop: Shop }) {
             <code>0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913</code> and signs with the name <code>USD Coin</code>.
           </>
         )}{" "}
-        Start with small amounts. The shop only listens on your own computer: on a server, take out{" "}
-        <code>127.0.0.1</code>.
+        Start with small amounts.
+      </p>
+      <p>
+        The shop only listens on your own computer. On a server, replace{" "}
+        <code>{plug ? "ip: :loopback" : "127.0.0.1"}</code> with <code>{plug ? "ip: :any" : "0.0.0.0"}</code>.
       </p>
     </section>
   );

@@ -2,19 +2,22 @@
 
 import { useState } from "react";
 
-export function Copy({ text, label = "Copy" }: { text: string; label?: string }) {
-  const [copied, setCopied] = useState(false);
+export function Copy({ text }: { text: string }) {
+  const [label, setLabel] = useState("Copy");
   return (
     <button
       type="button"
       className="copy"
       onClick={async () => {
-        await navigator.clipboard.writeText(text);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 2000);
+        const copied = await navigator.clipboard.writeText(text).then(
+          () => true,
+          () => false, // the browser didn't allow it
+        );
+        setLabel(copied ? "Copied" : "Can\u2019t copy");
+        setTimeout(() => setLabel("Copy"), 2000);
       }}
     >
-      <span aria-live="polite">{copied ? "Copied" : label}</span>
+      <span aria-live="polite">{label}</span>
     </button>
   );
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"slices"
@@ -11,7 +12,27 @@ import (
 	"github.com/jvelie/402-main-street/internal/shop"
 )
 
-func list(root string, out io.Writer) error {
+// street is what the web page has to know, apart from how the visits went.
+type street struct {
+	Customers []customer.Customer `json:"customers"`
+	Inspector customer.Customer   `json:"inspector"`
+	Shops     []house             `json:"shops"`
+	Lots      []shop.Lot          `json:"lots"`
+}
+
+// house is a shop with its code in the window.
+type house struct {
+	shop.Shop
+	Files map[string]string `json:"files"`
+}
+
+func list(root string, args []string, out io.Writer) error {
+	flags := flag.NewFlagSet("list", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	file := flags.String("json", "", "a file to save the street in, for the web page")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
 	shops, err := shop.All(root)
 	if err != nil {
 		return err
@@ -19,6 +40,17 @@ func list(root string, out io.Writer) error {
 	lots, err := shop.EmptyLots(root, shops)
 	if err != nil {
 		return err
+	}
+	if *file != "" {
+		all := street{Customers: customer.All, Inspector: customer.Inspector, Lots: lots}
+		for _, s := range shops {
+			files, err := s.Files(root)
+			if err != nil {
+				return err
+			}
+			all.Shops = append(all.Shops, house{s, files})
+		}
+		return save(*file, all)
 	}
 	fmt.Fprintln(out, "Open shops")
 	for _, s := range shops {

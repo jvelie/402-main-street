@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -55,7 +56,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		}
 		switch command {
 		case "list":
-			return list(root, out)
+			return list(root, rest, out)
 		case "visit":
 			return visit(ctx, root, rest, out)
 		default:
@@ -64,6 +65,18 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	default:
 		return fmt.Errorf("there is no command %q, see: mainstreet help", command)
 	}
+}
+
+// save writes something for the web page.
+func save(file string, what any) error {
+	raw, err := json.MarshalIndent(what, "", " ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(file, append(raw, '\n'), 0o644)
 }
 
 // findStreet looks for the shops in this folder and the ones around it.

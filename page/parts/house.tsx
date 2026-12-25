@@ -45,7 +45,7 @@ export function House({ shop, customers, x, y = 0 }: { shop: Shop; customers: Cu
   const awning = AWNINGS[shop.language] ?? "#c9ced6";
   const gap = (width - 28 - columns * WINDOW.width) / (columns - 1);
   const top = height - GROUND;
-  const visits = new Map((shop.visits ?? []).map((visit) => [visit.customer, visit]));
+  const visits = new Map(shop.visits.map((visit) => [visit.customer, visit]));
   const place = x === undefined ? {} : { x, y: y - height };
 
   return (

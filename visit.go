@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -19,33 +18,28 @@ import (
 	"github.com/jvelie/402-main-street/internal/shop"
 )
 
-// walk is everything there is to see on the street. The web page is drawn from it.
-type walk struct {
-	Date      time.Time           `json:"date"`
-	Customers []customer.Customer `json:"customers"`
-	Shops     []day               `json:"shops"`
-	Lots      []shop.Lot          `json:"lots"`
-}
-
 // day is what happened in one shop.
 type day struct {
-	shop.Shop
-	Files      map[string]string `json:"files,omitempty"` // the shop's code
-	Visits     []customer.Visit  `json:"visits"`
-	Inspection *customer.Visit   `json:"inspection,omitempty"` // only if everybody left happy
-	Closed     string            `json:"closed,omitempty"`     // why the shop didn't open
+	shop.Shop  `json:"-"`
+	Date       time.Time        `json:"date"`
+	Visits     []customer.Visit `json:"visits"`
+	Inspection *customer.Visit  `json:"inspection,omitempty"` // only if everybody left happy
+	Closed     string           `json:"closed,omitempty"`     // why the shop didn't open
 }
 
 func visit(ctx context.Context, root string, args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("visit", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	jobs := flags.Int("jobs", 4, "how many shops to visit at the same time")
-	save := flags.String("json", "", "a file to save everything in")
+	folder := flags.String("json", "", "a folder that gets a file about every visited shop, for the web page")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	if flags.NArg() == 0 {
+	switch {
+	case flags.NArg() == 0:
 		return errors.New("which shop? For example: mainstreet visit express")
+	case flags.NArg() > 1 && *folder != "":
+		return errors.New("the web page wants to hear from all customers, so don't name any with -json")
 	}
 
 	who, err := pick(flags.Args()[1:])
@@ -65,64 +59,36 @@ func visit(ctx context.Context, root string, args []string, out io.Writer) error
 	if err != nil {
 		return err
 	}
-	var lots []shop.Lot
-	if *save != "" { // now, because nobody wants to hear after the visit that some sign is wrong
-		street, err := shop.All(root)
-		if err != nil {
-			return err
-		}
-		if lots, err = shop.EmptyLots(root, street); err != nil {
-			return err
-		}
-	}
-
-	days := make([]day, len(shops))
 	surprises := 0
-	var street sync.WaitGroup
-	var printer sync.Mutex
+	var unsaved []error
+	var all sync.WaitGroup
+	var pen sync.Mutex
 	doors := make(chan struct{}, max(1, *jobs))
-	for i, s := range shops {
-		street.Go(func() {
+	for _, s := range shops {
+		all.Go(func() {
 			doors <- struct{}{}
 			defer func() { <-doors }()
-			days[i] = spendDay(ctx, s, who, func(news string) { fmt.Fprintln(os.Stderr, news) })
-			printer.Lock()
-			defer printer.Unlock()
-			surprises += days[i].print(out, flags.NArg() > 1)
+			d := spendDay(ctx, s, who, func(news string) { fmt.Fprintln(os.Stderr, news) })
+			if ctx.Err() != nil {
+				return // half a day says nothing about a shop
+			}
+			pen.Lock()
+			defer pen.Unlock()
+			surprises += d.print(out, flags.NArg() > 1)
+			if *folder != "" {
+				unsaved = append(unsaved, save(filepath.Join(*folder, s.Slug+".json"), d))
+			}
 		})
 	}
-	street.Wait()
+	all.Wait()
 
-	if ctx.Err() != nil {
+	switch {
+	case ctx.Err() != nil:
 		return errors.New("stopped")
+	case surprises > 0:
+		unsaved = append(unsaved, errors.New("\nThe street is not as its signs say. Look for the lines marked with !"))
 	}
-	if *save != "" {
-		if err := write(*save, root, days, lots); err != nil {
-			return err
-		}
-	}
-	if surprises > 0 {
-		return errors.New("\nThe street is not as its signs say. Look for the lines marked with !")
-	}
-	return nil
-}
-
-// write saves the walk for the web page.
-func write(file, root string, days []day, lots []shop.Lot) error {
-	for i := range days {
-		var err error
-		if days[i].Files, err = days[i].Shop.Files(root); err != nil {
-			return err
-		}
-	}
-	raw, err := json.MarshalIndent(walk{Date: time.Now().UTC(), Customers: customer.All, Shops: days, Lots: lots}, "", " ")
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
-		return err
-	}
-	return os.WriteFile(file, append(raw, '\n'), 0o644)
+	return errors.Join(unsaved...)
 }
 
 func pick(ids []string) ([]customer.Customer, error) {
@@ -142,26 +108,26 @@ func pick(ids []string) ([]customer.Customer, error) {
 
 // spendDay opens a shop and its bank, lets the customers in one after another, and closes both.
 func spendDay(ctx context.Context, s shop.Shop, who []customer.Customer, tell func(news string)) day {
+	d := day{Shop: s, Date: time.Now().UTC()}
 	b, err := bank.Open()
 	if err != nil {
-		return day{Shop: s, Closed: err.Error()}
+		return d.closed(err)
 	}
 	defer b.Close()
 	if len(s.Install) > 0 {
 		tell(s.Name + " gets its packages: " + strings.Join(s.Install, " "))
 	}
 	if err := s.Prepare(ctx); err != nil {
-		return day{Shop: s, Closed: err.Error()}
+		return d.closed(err)
 	}
 	tell(s.Name + " opens, and writes everything down in " + s.Log())
 	open, err := s.Open(ctx, b)
 	if err != nil {
-		return day{Shop: s, Closed: err.Error()}
+		return d.closed(err)
 	}
 	defer open.Close()
 
 	tell("The customers are on their way to " + s.Name)
-	d := day{Shop: s}
 	address := customer.Shop{URL: open.URL, PayTo: shop.PayTo}
 	happy := 0
 	for _, c := range who {
@@ -176,6 +142,11 @@ func spendDay(ctx context.Context, s shop.Shop, who []customer.Customer, tell fu
 		v := customer.Inspector.Send(ctx, address, b)
 		d.Inspection = &v
 	}
+	return d
+}
+
+func (d day) closed(why error) day {
+	d.Closed = why.Error()
 	return d
 }
 

@@ -18,6 +18,9 @@ export default function Layout({ children }: { children: ReactNode }) {
   return (
     <html lang="en">
       <body>
+        <noscript>
+          <style>{".copy { display: none }"}</style>
+        </noscript>
         <header>
           <Link href="/" className="sign">
             <small>402</small> Main Street

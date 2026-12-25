@@ -28,12 +28,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0
+          fetch-depth: 2 # the pull request, and what it is compared with
+          persist-credentials: false
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - run: test -z "$(gofmt -l . | tee /dev/stderr)"
-      - run: go vet ./...
+      - run: go vet ./... && GOOS=windows go vet ./...
       - run: go test ./...
       - run: go build -o mainstreet .
         env:
@@ -44,9 +45,11 @@ jobs:
           path: mainstreet
       - name: Choose the shops to visit
         id: shops
-        run: echo "shops=$(.github/shops-to-visit.sh "$BASE")" | tee -a "$GITHUB_OUTPUT"
+        run: |
+          shops=$(.github/shops-to-visit.sh "$BASE")
+          echo "shops=$shops" | tee -a "$GITHUB_OUTPUT"
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
+          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
 
   shop:
     name: ${{ matrix.shop }}
@@ -62,6 +65,8 @@ jobs:
       SHOP: ${{ matrix.shop }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
           name: mainstreet
@@ -70,11 +75,18 @@ jobs:
           chmod +x mainstreet
           image=$(jq -r .image "shops/$SHOP/shop.json")
           docker run --rm --init --volume "$PWD:/street" --workdir /street "$image" \
-            ./mainstreet visit -json "visits/$SHOP.json" "$SHOP" | tee visit.txt
+            ./mainstreet visit -json visits "$SHOP" | tee visit.txt
         shell: bash
+      - name: Show what the shop said
+        if: failure()
+        run: tail -n 200 "shops/$SHOP/shop.log"
       - name: Tell the whole story in the summary
         if: always()
         run: printf '~~~\n%s\n~~~\n' "$(cat visit.txt)" >> "$GITHUB_STEP_SUMMARY"
+      # The shop can write here, too. With a folder of this name, it could bring stories about other shops.
+      - name: Take one file, and no folder
+        if: always()
+        run: test -f "visits/$SHOP.json" || sudo rm -rf "visits/$SHOP.json"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -85,22 +97,23 @@ jobs:
     name: The page
     needs: [street, shop]
     # A shop where something went wrong is no reason to hide the others.
-    if: github.event_name != 'pull_request' && needs.street.result == 'success' && !cancelled()
+    if: needs.street.result == 'success' && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    permissions:
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
           pattern: visit-*
           path: visits
           merge-multiple: true
+      - uses: actions/download-artifact@v8
+        with:
+          name: mainstreet
+      # What the shops wrote during the visits only says how it went. Everything else on the page comes from here.
+      - run: chmod +x mainstreet && ./mainstreet list -json visits/street.json
       - uses: actions/setup-node@v7
         with:
           node-version: 26
@@ -112,9 +125,23 @@ jobs:
         working-directory: page
         env:
           BASE_PATH: /${{ github.event.repository.name }}
-      - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
+        if: github.event_name != 'pull_request'
         with:
           path: page/out
+
+  publish:
+    name: Publish the page
+    needs: page
+    if: github.event_name != 'pull_request' && needs.page.result == 'success' && !cancelled()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
       - uses: actions/deploy-pages@v5
         id: deploy

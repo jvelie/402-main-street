@@ -1,8 +1,11 @@
 package main
 
 import (
+	"encoding/json"
 	"flag"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -48,12 +51,13 @@ func TestWrongCommands(t *testing.T) {
 		}
 	}
 	for args, says := range map[string]string{
-		"vist express":           `no command "vist"`,
-		"visit":                  "which shop?",
-		"visit -job 1 express":   "-job",
-		"visit nobody":           `no shop called "nobody"`,
-		"visit express somebody": `no customer called "somebody"`,
-		"open":                   "which framework",
+		"vist express":              `no command "vist"`,
+		"visit":                     "which shop?",
+		"visit -job 1 express":      "-job",
+		"visit nobody":              `no shop called "nobody"`,
+		"visit express somebody":    `no customer called "somebody"`,
+		"visit -json x express buy": "don't name any",
+		"open":                      "which framework",
 	} {
 		check(args, says)
 	}
@@ -64,6 +68,43 @@ func TestWrongCommands(t *testing.T) {
 	check("help", flag.ErrHelp.Error())
 	if err := run(t.Context(), []string{"customers"}, io.Discard); err != nil {
 		t.Error(err)
+	}
+}
+
+// The web page is drawn from two kinds of files. What a shop's visit writes can't say anything about its sign or its
+// code, because the shop was running next to it.
+func TestForThePage(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "visits", "street.json")
+	if err := run(t.Context(), []string{"list", "-json", file}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var all street
+	if err := json.Unmarshal(raw, &all); err != nil {
+		t.Fatal(err)
+	}
+	if len(all.Customers) != len(customer.All) || all.Inspector.Story == "" || len(all.Shops) == 0 || len(all.Lots) == 0 {
+		t.Errorf("something is missing: %.200s", raw)
+	}
+	for _, s := range all.Shops {
+		if s.Slug == "" || s.Name == "" || s.Files[s.Code] == "" {
+			t.Errorf("%s: no sign or no code", s.Slug)
+		}
+	}
+
+	raw, err = json.Marshal(day{Shop: shop.Shop{Name: "Test", Slug: "test"}, Closed: "no key"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var visit map[string]any
+	if err := json.Unmarshal(raw, &visit); err != nil {
+		t.Fatal(err)
+	}
+	if visit["closed"] != "no key" || visit["name"] != nil || visit["slug"] != nil || visit["Shop"] != nil {
+		t.Errorf("a visit's file should only say how the visit went: %s", raw)
 	}
 }
 
