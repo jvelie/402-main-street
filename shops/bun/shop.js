@@ -120,11 +120,11 @@ async function remember(request) {
       extensions,
     } = unpack(header);
     const { from, to, value, validAfter, validBefore, nonce } = authorization;
-    key = (from + nonce).toLowerCase(); // this exists only once
+    key = `${from} ${nonce}`.toLowerCase(); // this exists only once
     // If the bank read a payment in another way than we do, one payment could look like two. So it only gets
     // these parts of it, and they have to be written as usual.
     payment = { signature, authorization: { from, to, value, validAfter, validBefore, nonce } };
-    if (!/^0x[0-9a-f]{40}0x[0-9a-f]{64}$/.test(key)) throw new Error("unusual payment");
+    if (!/^0x[0-9a-f]{40} 0x[0-9a-f]{64}$/.test(key)) throw new Error("unusual payment");
     // An order is known by its number. If it has none, by the complete payment.
     const number = extensions?.["payment-identifier"]?.info?.id;
     const numbered = /^[\w-]{16,128}$/.test(number);

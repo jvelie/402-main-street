@@ -175,8 +175,8 @@ public class Shop {
             String from = signed.at("/payload/authorization/from").stringValue().toLowerCase();
             String nonce =
                     signed.at("/payload/authorization/nonce").stringValue().toLowerCase();
-            key = from + nonce; // this exists only once
-            if (!key.matches("0x[0-9a-f]{40}0x[0-9a-f]{64}")) {
+            key = from + " " + nonce; // this exists only once
+            if (!key.matches("0x[0-9a-f]{40} 0x[0-9a-f]{64}")) {
                 throw new IllegalArgumentException("unusual payment");
             }
             // An order is known by its number. If it has none, by the complete payment.

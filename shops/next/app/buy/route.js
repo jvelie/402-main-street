@@ -60,7 +60,8 @@ const remember = (shop) => async (request) => {
   try {
     ({ key, id, secret } = read(payment));
   } catch {
-    request.headers.delete("PAYMENT-SIGNATURE"); // no payment yet, or one that nobody can read
+    // No payment yet, or an unusual one. Hide it from the x402 package, which might accept it.
+    request.headers.delete("PAYMENT-SIGNATURE");
     return shop(request);
   }
 
@@ -84,11 +85,11 @@ function read(payment) {
   const signed = decodePaymentSignatureHeader(payment);
   const { authorization, permit2Authorization } = signed.payload;
   const from = authorization.from.toLowerCase();
-  const key = from + authorization.nonce.toLowerCase(); // this exists only once
+  const key = `${from} ${authorization.nonce.toLowerCase()}`; // this exists only once
   // A bank could read an unusual payment in another way than we do, and then one payment would look like two.
   const names = [signed, signed.payload, authorization].flatMap(Object.keys).map((name) => name.toLowerCase());
   const twice = names.length > new Set(names).size; // such as "nonce" and "Nonce"
-  if (twice || permit2Authorization || !/^0x[0-9a-f]{40}0x[0-9a-f]{64}$/.test(key)) throw new Error("unusual payment");
+  if (twice || permit2Authorization || !/^0x[0-9a-f]{40} 0x[0-9a-f]{64}$/.test(key)) throw new Error("unusual payment");
   // An order is known by its number. If it has none, by the complete payment.
   const number = extractPaymentIdentifier(signed);
   const id = number ? from + number : payment;

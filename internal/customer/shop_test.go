@@ -50,6 +50,7 @@ type mistakes struct {
 	onlyWallets   bool   // knows an order by who paid for it
 	remembersNo   bool   // remembers that a payment failed, too
 	readsLoosely  bool   // takes a nonce as it comes, without a look at how it is written
+	readsAsOne    bool   // looks at how address and nonce are written, but not where one ends and the other starts
 	trustsAnybody bool   // hands the goods over again without looking at the ticket or number
 	neverForgets  bool   // remembers sales without a ticket or number, too, although their payments are public
 	stumbles      bool   // fails if it can't read a payment
@@ -231,7 +232,7 @@ func (s *shop) sell(w http.ResponseWriter, r *http.Request) {
 	earlier.write(w)
 }
 
-var usual = regexp.MustCompile(`^0x[0-9a-f]{40}0x[0-9a-f]{64}$`)
+var usual = regexp.MustCompile(`^0x[0-9a-f]{40} ?0x[0-9a-f]{64}$`)
 
 // keysOf finds what makes an order different from all others: its payment, and its number if it has one.
 func (s *shop) keysOf(signed string) ([]string, bool) {
@@ -243,9 +244,12 @@ func (s *shop) keysOf(signed string) ([]string, bool) {
 	authorization, _ := p.Payload["authorization"].(map[string]any)
 	from, _ := authorization["from"].(string)
 	nonce, _ := authorization["nonce"].(string)
-	payment := from + nonce
-	if payment == "" {
+	if from+nonce == "" {
 		return nil, false
+	}
+	payment := from + " " + nonce
+	if s.readsAsOne {
+		payment = from + nonce
 	}
 	if s.onlyWallets {
 		return []string{from}, true

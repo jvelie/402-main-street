@@ -126,8 +126,8 @@ function remember(): array
         $payment['authorization'][$part] = $signed->payload->authorization->$part ?? null;
     }
     ['from' => $from, 'nonce' => $nonce] = $payment['authorization'];
-    $key = is_string($from) && is_string($nonce) ? strtolower($from . $nonce) : ''; // this exists only once
-    if (!preg_match('/^0x[0-9a-f]{40}0x[0-9a-f]{64}$/D', $key)) {
+    $key = is_string($from) && is_string($nonce) ? strtolower("$from $nonce") : ''; // this exists only once
+    if (!preg_match('/^0x[0-9a-f]{40} 0x[0-9a-f]{64}$/D', $key)) {
         return askForMoney('this costs one cent'); // no payment yet, or one that nobody can read
     }
     $id = $signed->extensions->{'payment-identifier'}->info->id ?? null;

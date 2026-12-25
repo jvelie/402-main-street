@@ -108,6 +108,7 @@ func TestInspectorNoticesMistakes(t *testing.T) {
 		"ignores the order number":        {mistakes{ignoresNumber: true}, "paid [23] times for one order number"},
 		"remembers only the order number": {mistakes{onlyNumbers: true}, "for one payment|paid, but got"},
 		"doesn't look at the spelling":    {mistakes{readsLoosely: true}, "capital letters"},
+		"reads address and nonce as one":  {mistakes{readsAsOne: true}, "at the end of the address"},
 		"trusts anybody with a payment":   {mistakes{trustsAnybody: true}, "sent it with an order number"},
 		"never forgets a sale":            {mistakes{neverForgets: true}, "sent it with nothing else"},
 		"has one ticket for everybody":    {mistakes{oneTicket: true}, "sent it with what was on the price notice"},

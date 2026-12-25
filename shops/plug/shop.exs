@@ -151,12 +151,12 @@ defmodule Orders do
          %{"from" => from, "nonce" => nonce} when is_binary(from) and is_binary(nonce) <-
            authorization,
          # this exists only once
-         paid = String.downcase(from <> nonce),
+         paid = String.downcase("#{from} #{nonce}"),
          # If the bank read a payment in another way than we do, one payment could look like two. So it only gets
          # these parts of it, and they have to be written as usual.
          parts = Map.take(authorization, ~w(from to value validAfter validBefore nonce)),
          payment = %{signature: signature, authorization: parts},
-         true <- paid =~ ~r/\A0x[0-9a-f]{40}0x[0-9a-f]{64}\z/ do
+         true <- paid =~ ~r/\A0x[0-9a-f]{40} 0x[0-9a-f]{64}\z/ do
       # An order is known by its number. If it has none, by the complete payment.
       number = number(signed)
       id = if number, do: String.downcase(from) <> number, else: header

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -278,6 +279,10 @@ var spellings = []func(*trip) error{
 	spelled("no 0x before the nonce", nonce(func(n string) string { return n[2:] })),
 	spelled("a space in the nonce", nonce(func(n string) string { return n[:9] + " " + n[9:] })),
 	spelled("the first zero of the nonce missing", nonce(func(n string) string { return "0x" + n[3:] })),
+	spelled("the start of the nonce at the end of the address", func(text, n string) string {
+		text = strings.Replace(text, n, n[4:], 1)
+		return regexp.MustCompile(`"from":"(0x[0-9a-fA-F]{40})"`).ReplaceAllString(text, `"from":"${1}0x11"`)
+	}),
 	spelled("another nonce before the right one", nonce(func(n string) string { return other + `","nonce":"` + n })),
 	spelled("another Nonce behind it", nonce(func(n string) string { return n + `","Nonce":"` + other })),
 	spelled("a zero too many in the address", func(text, _ string) string {
@@ -321,7 +326,7 @@ func spelled(with string, change func(text, nonce string) string) func(*trip) er
 			return err
 		}
 		payment, err := t.signFor("poem", price, "")
-		for err == nil && !strings.HasPrefix(payment.nonce(), "0x0") { // one that starts with a zero
+		for err == nil && !strings.HasPrefix(payment.nonce(), "0x00") { // one that starts with two zeros
 			payment, err = t.signFor("poem", price, "")
 		}
 		if err != nil {

@@ -101,7 +101,8 @@ async def remember(request: Request, call_next):
     try:
         key, order_id, secret = read(payment)
     except Exception:
-        del MutableHeaders(scope=request.scope)["PAYMENT-SIGNATURE"]  # no payment yet, or one that nobody can read
+        # No payment yet, or an unusual one. Hide it from the x402 package, which might accept it.
+        del MutableHeaders(scope=request.scope)["PAYMENT-SIGNATURE"]
         return await call_next(request)
 
     async def serve():
@@ -138,11 +139,11 @@ def read(payment):
     signed = decode_payment_signature_header(payment)
     paid = signed.payload["authorization"]
     wallet = paid["from"].lower()
-    key = wallet + paid["nonce"].lower()  # this exists only once
+    key = wallet + " " + paid["nonce"].lower()  # this exists only once
     # A bank could read an unusual payment in another way than we do, and then one payment would look like two.
     names = [name.lower() for name in [*signed.payload, *paid]]
     twice = len(names) > len(set(names))  # such as "nonce" and "Nonce"
-    if twice or "permit2Authorization" in signed.payload or not re.fullmatch("0x[0-9a-f]{40}0x[0-9a-f]{64}", key):
+    if twice or "permit2Authorization" in signed.payload or not re.fullmatch("0x[0-9a-f]{40} 0x[0-9a-f]{64}", key):
         raise ValueError("unusual payment")
     # An order is known by its number. If it has none, by the complete payment.
     number = extract_payment_identifier(signed)

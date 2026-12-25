@@ -134,8 +134,8 @@ async Task<Answer> Remember(HttpRequest request, string item = "")
         // the parts that a Payment has here, and they have to be written as usual.
         payment = signed["payload"].Deserialize<Payment>(JsonSerializerOptions.Web)!;
         var from = payment.Authorization.From.ToLowerInvariant();
-        key = from + payment.Authorization.Nonce.ToLowerInvariant(); // this exists only once
-        if (!Regex.IsMatch(key, @"^0x[0-9a-f]{40}0x[0-9a-f]{64}\z")) throw new FormatException("unusual payment");
+        key = from + " " + payment.Authorization.Nonce.ToLowerInvariant(); // this exists only once
+        if (!Regex.IsMatch(key, @"^0x[0-9a-f]{40} 0x[0-9a-f]{64}\z")) throw new FormatException("unusual payment");
         // An order is known by its number. If it has none, by the complete payment.
         var number = Info(signed, "payment-identifier", "id");
         var numbered = Regex.IsMatch(number ?? "", @"^[A-Za-z0-9_-]{16,128}\z");

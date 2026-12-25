@@ -129,7 +129,8 @@ func remember(shop http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		payment := r.Header.Get("PAYMENT-SIGNATURE")
 		key, id, secret := read(payment)
-		if key == "" { // no payment yet, or one that nobody can read
+		if key == "" {
+			// No payment yet, or an unusual one. Hide it from the x402 package, which might accept it.
 			r.Header.Del("PAYMENT-SIGNATURE")
 			shop.ServeHTTP(w, r)
 			return
@@ -186,7 +187,7 @@ func (a *answer) Header() http.Header         { return a.head }
 func (a *answer) WriteHeader(status int)      { a.status = status }
 func (a *answer) Write(b []byte) (int, error) { return a.body.Write(b) }
 
-var usual = regexp.MustCompile(`^0x[0-9a-f]{40}0x[0-9a-f]{64}$`)
+var usual = regexp.MustCompile(`^0x[0-9a-f]{40} 0x[0-9a-f]{64}$`)
 
 func read(payment string) (key, id, secret string) {
 	raw, err := base64.StdEncoding.DecodeString(payment)
@@ -199,7 +200,7 @@ func read(payment string) (key, id, secret string) {
 	}
 	paid, _ := signed.Payload["authorization"].(map[string]any)
 	from := strings.ToLower(fmt.Sprint(paid["from"]))
-	key = from + strings.ToLower(fmt.Sprint(paid["nonce"])) // this exists only once
+	key = from + " " + strings.ToLower(fmt.Sprint(paid["nonce"])) // this exists only once
 	// A bank could read an unusual payment in another way than we do, and then one payment would look like two.
 	names := map[string]bool{}
 	for _, part := range []map[string]any{signed.Payload, paid} {
