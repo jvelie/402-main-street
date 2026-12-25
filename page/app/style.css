@@ -1,0 +1,478 @@
+:root {
+  color-scheme: light dark;
+  --paper: light-dark(#fbfbfd, #131930);
+  --card: light-dark(#ffffff, #1a2140);
+  --ink: light-dark(#1a2140, #e6e9f5);
+  --soft: light-dark(#5a6382, #a3abc9);
+  --line: light-dark(#dcdfeb, #2f3860);
+  --link: light-dark(#0a6349, #74d6b2);
+  --sign: #0a6349;
+  --light: #ffd27a;
+  --night: #1a2140;
+  --shutter: #2c3558;
+  --row: 300px;
+  --pavement: 38px;
+  font:
+    400 1.0625rem/1.55 Barlow,
+    system-ui,
+    sans-serif;
+  color: var(--ink);
+  background: var(--paper);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+header,
+main > *,
+footer {
+  max-width: 72rem;
+  margin-inline: auto;
+  padding-inline: 1.25rem;
+}
+
+h1,
+h2,
+h3,
+.sign {
+  font-family: "Barlow Condensed", Barlow, system-ui, sans-serif;
+  line-height: 1.1;
+  text-wrap: balance;
+}
+
+h1 {
+  font-size: clamp(2.4rem, 6vw, 4rem);
+  font-weight: 700;
+  margin: 0 0 1rem;
+}
+
+h2 {
+  font-size: 2.1rem;
+  font-weight: 700;
+  margin: 0 0 0.75rem;
+}
+
+h3 {
+  font-size: 1.4rem;
+  font-weight: 600;
+  margin: 0 0 0.75rem;
+}
+
+p {
+  max-width: 42rem;
+  overflow-wrap: break-word;
+  text-wrap: pretty;
+}
+
+a {
+  color: var(--link);
+  text-underline-offset: 0.18em;
+}
+
+:focus-visible {
+  outline: 3px solid var(--link);
+  outline-offset: 3px;
+  border-radius: 2px;
+}
+
+code,
+pre {
+  font-family: ui-monospace, "Cascadia Code", Menlo, Consolas, monospace;
+  font-size: 0.875rem;
+  font-variant-ligatures: none;
+}
+
+dl,
+dd,
+ul {
+  margin: 0;
+  padding: 0;
+}
+
+ul {
+  list-style: none;
+}
+
+.hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* The street sign on top */
+
+header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 2rem;
+  padding-block: 1.25rem;
+}
+
+.sign {
+  padding: 0.35rem 0.9rem 0.45rem;
+  border: 2px solid #fff;
+  border-radius: 6px;
+  box-shadow: 0 0 0 2px var(--sign);
+  background: var(--sign);
+  color: #fff;
+  font-size: 1.5rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.sign small {
+  font-size: 0.95rem;
+  vertical-align: 0.4em;
+}
+
+nav {
+  display: flex;
+  gap: 1.5rem;
+}
+
+nav a {
+  color: inherit;
+  text-decoration-color: var(--line);
+}
+
+.intro {
+  padding-block: 2.5rem 1.5rem;
+}
+
+.intro p {
+  font-size: 1.25rem;
+}
+
+/* The street: every row of houses stands on its own pavement */
+
+.street {
+  --sky: calc(var(--row) - var(--pavement));
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0 0.9rem;
+  background: linear-gradient(
+      #161c38,
+      #2b3663 calc(var(--sky) * 0.75),
+      #4a4d7c var(--sky),
+      #6b7296 var(--sky),
+      #565d84 calc(var(--sky) + 5px),
+      #454c72 calc(var(--sky) + 6px),
+      #454c72 var(--row)
+    )
+    0 0 / 100% var(--row);
+}
+
+main > .street {
+  max-width: none;
+  padding-inline: max(1.25rem, calc((100vw - 72rem) / 2 + 1.25rem));
+}
+
+.street li {
+  height: var(--row);
+  display: flex;
+  align-items: flex-end;
+}
+
+.street a {
+  display: grid;
+  justify-items: center;
+  color: #fff;
+  text-decoration: none;
+}
+
+.street svg {
+  display: block;
+  transition: translate 0.15s;
+}
+
+.street a:hover svg {
+  translate: 0 -5px;
+}
+
+.street a:focus-visible {
+  outline-color: var(--light);
+  outline-offset: -3px;
+}
+
+/* The empty lots take the rest of the last row. Those that don't fit are cut off. */
+.street .vacant {
+  flex: 1 1 8rem;
+}
+
+.vacant a {
+  width: 100%;
+}
+
+.vacant a > span:first-child {
+  width: 100%;
+  height: 110px;
+  overflow: hidden;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.9rem;
+}
+
+.plate {
+  height: var(--pavement);
+  align-content: center;
+  font-size: 0.875rem;
+  white-space: nowrap;
+}
+
+.plate b {
+  margin-left: 0.3em;
+  padding: 0 0.35em;
+  border-radius: 3px;
+  background: var(--light);
+  color: var(--night);
+}
+
+.legend {
+  color: var(--soft);
+  max-width: 72rem;
+}
+
+i.lit,
+i.dark {
+  display: inline-block;
+  width: 0.95rem;
+  height: 0.85rem;
+  border-radius: 1px;
+  background:
+    linear-gradient(#b98235, #b98235) 50% / 1px 100% no-repeat,
+    var(--light);
+  vertical-align: -0.1rem;
+}
+
+i.dark {
+  background:
+    linear-gradient(#7d88b5, #7d88b5) 50% / 1px 100% no-repeat,
+    var(--shutter);
+}
+
+/* Everything below the street */
+
+section {
+  padding-block: 2.5rem;
+}
+
+.group {
+  display: grid;
+  grid-template-columns: 11rem 1fr;
+  gap: 0.5rem 2rem;
+  padding-block: 1.25rem;
+  border-top: 1px solid var(--line);
+}
+
+.group dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr));
+  gap: 1.25rem 2rem;
+}
+
+dt {
+  font-weight: 600;
+}
+
+em {
+  font-style: normal;
+  color: var(--soft);
+}
+
+.lots,
+.settings {
+  display: grid;
+  gap: 0.35rem;
+  margin-block: 0.5rem 1rem;
+}
+
+.lots > div,
+.settings > div {
+  display: grid;
+  grid-template-columns: 11rem 1fr;
+  gap: 0 2rem;
+}
+
+.lots dd {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1.25rem;
+}
+
+ol {
+  max-width: 42rem;
+  padding-left: 1.4rem;
+}
+
+ol li {
+  padding-block: 0.3rem;
+}
+
+.jobs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(20rem, 100%), 1fr));
+  gap: 2rem;
+  padding-top: 0.5rem;
+}
+
+.jobs li {
+  padding-block: 0.6rem;
+  border-top: 1px solid var(--line);
+}
+
+/* Code */
+
+pre,
+.code {
+  margin: 0 0 1rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--card);
+}
+
+pre {
+  overflow-x: auto;
+  tab-size: 4;
+  padding: 0.9rem 1rem;
+  line-height: 1.5;
+}
+
+.code pre {
+  margin: 0;
+  border: 0;
+  background: none !important;
+}
+
+figcaption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.5rem 0.5rem 0.5rem 1rem;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+.copy {
+  min-width: 5.5rem;
+  padding: 0.35rem 0.9rem;
+  border: 0;
+  border-radius: 4px;
+  background: var(--sign);
+  color: #fff;
+  font:
+    600 0.95rem Barlow,
+    system-ui,
+    sans-serif;
+  cursor: pointer;
+}
+
+.copy:hover {
+  background: #084f3a;
+}
+
+/* One shop */
+
+.front {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2rem;
+  align-items: end;
+}
+
+.front p {
+  font-size: 1.15rem;
+}
+
+.front .street {
+  --row: 280px;
+  --pavement: 20px;
+  height: var(--row);
+  padding: 0 2.5rem var(--pavement);
+  border-radius: 6px;
+}
+
+.visits li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.9rem;
+  align-items: baseline;
+  padding-block: 0.6rem;
+  border-top: 1px solid var(--line);
+}
+
+summary {
+  cursor: pointer;
+}
+
+.talk {
+  display: block;
+  overflow-x: auto;
+  font-size: 0.95rem;
+}
+
+.talk td,
+.talk th {
+  padding: 0.1rem 1rem 0.1rem 0;
+  font-weight: 400;
+  text-align: left;
+  vertical-align: top;
+}
+
+.talk td:first-child,
+.talk th {
+  color: var(--soft);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.talk td:last-child {
+  overflow-wrap: anywhere;
+}
+
+footer {
+  padding-block: 2rem 3rem;
+  border-top: 1px solid var(--line);
+  color: var(--soft);
+}
+
+@media (max-width: 45rem) {
+  .group,
+  .front,
+  .lots > div,
+  .settings > div {
+    grid-template-columns: 1fr;
+  }
+
+  /* A small screen shows a part of the street. You walk along it. */
+  main > .street {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+  }
+
+  .street .vacant {
+    flex: 0 0 24.4rem;
+  }
+
+  .front .street {
+    justify-content: center;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .street svg {
+    transition: none;
+  }
+}
