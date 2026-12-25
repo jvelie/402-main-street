@@ -14,7 +14,7 @@ An example from the docs shows a good day: somebody pays and gets a joke. We als
 
 They are all honest, and they all want the same: get what they paid for, and pay once.
 
-We built nine shops exactly as the official quickstarts show, and 13 to 15 of the 18 customers left happy ([the numbers](docs/design.md#the-problem)). A shop on this street is finished when all 18 do. Then an inspector comes, who isn't honest: they try to get two things for one payment.
+We built nine shops exactly as the official quickstarts show, and 13 to 15 of the 18 customers left happy ([the numbers](docs/design.md#the-problem)). A shop on this street is finished when all 18 do. Then an inspector comes and tries to cheat: two things for one payment.
 
 ## See it yourself
 

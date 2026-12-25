@@ -22,7 +22,7 @@ go run . visit rails
 
 1. **Pick a lot.** `go run . list` shows the empty ones. If your framework isn't there, say which open shop is closest to it: `go run . open my-framework your-github-name express`. If there is an [issue](https://github.com/jvelie/402-main-street/issues) for your lot, write there that you're building, so that nobody else builds the same shop.
 2. **Make the shop yours.** It starts as a copy of the shop next door. Rewrite it the way people who know your framework would write it. Everything stays in one folder, such as `shops/rails`.
-3. **Let the customers in**, as often as you like. If one of them is unhappy, listen to every word: `go run . visit rails lost`. When all of them are happy, an inspector comes, too, and tries to get two things for one payment.
+3. **Let the customers in**, as often as you like. If one of them is unhappy, listen to every word: `go run . visit rails lost`. When all of them are happy, an inspector comes and tries to cheat: two things for one payment.
 4. **Send a pull request.** A machine sends the same customers into your shop. If everything is as your sign says, somebody reads it, and your shop opens with your name on it.
 
 ### What every shop sells

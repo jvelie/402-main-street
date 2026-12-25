@@ -92,7 +92,7 @@ func open(root string, args []string, out io.Writer) error {
 	}
 	fmt.Fprintf(out, `The %[1]s shop is yours. For now it is a copy of the %[2]s shop.
 
-  1. Make it a %[1]s shop: shops/%[3]s/%[4]s
+  1. Rewrite it for %[1]s: shops/%[3]s/%[4]s
   2. Check its sign: shops/%[3]s/shop.json
   3. Let the customers in: mainstreet visit %[3]s
   4. When they leave happy, send a pull request.
