@@ -41,8 +41,11 @@ func visit(ctx context.Context, root string, args []string, out io.Writer) error
 	flags.SetOutput(io.Discard)
 	jobs := flags.Int("jobs", 4, "how many shops to visit at the same time")
 	save := flags.String("json", "", "a file to save everything in")
-	if err := flags.Parse(args); err != nil || flags.NArg() == 0 {
-		return flag.ErrHelp
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if flags.NArg() == 0 {
+		return errors.New("which shop? For example: mainstreet visit express")
 	}
 
 	who, err := pick(flags.Args()[1:])
@@ -54,13 +57,23 @@ func visit(ctx context.Context, root string, args []string, out io.Writer) error
 		shops, err = shop.All(root)
 	} else {
 		shops = make([]shop.Shop, 1)
-		shops[0], err = shop.Load(filepath.Join(root, "shops", name))
+		shops[0], err = shop.Load(filepath.Join(root, "shops", strings.ToLower(name)))
 		if errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("there is no shop called %q, see: mainstreet list", name)
 		}
 	}
 	if err != nil {
 		return err
+	}
+	var lots []shop.Lot
+	if *save != "" { // now, because nobody wants to hear after the visit that some sign is wrong
+		street, err := shop.All(root)
+		if err != nil {
+			return err
+		}
+		if lots, err = shop.EmptyLots(root, street); err != nil {
+			return err
+		}
 	}
 
 	days := make([]day, len(shops))
@@ -72,7 +85,7 @@ func visit(ctx context.Context, root string, args []string, out io.Writer) error
 		street.Go(func() {
 			doors <- struct{}{}
 			defer func() { <-doors }()
-			days[i] = spendDay(ctx, s, who)
+			days[i] = spendDay(ctx, s, who, func(news string) { fmt.Fprintln(os.Stderr, news) })
 			printer.Lock()
 			defer printer.Unlock()
 			surprises += days[i].print(out, flags.NArg() > 1)
@@ -80,13 +93,13 @@ func visit(ctx context.Context, root string, args []string, out io.Writer) error
 	}
 	street.Wait()
 
-	if *save != "" {
-		if err := write(*save, root, days); err != nil {
-			return err
-		}
-	}
 	if ctx.Err() != nil {
 		return errors.New("stopped")
+	}
+	if *save != "" {
+		if err := write(*save, root, days, lots); err != nil {
+			return err
+		}
 	}
 	if surprises > 0 {
 		return errors.New("\nThe street is not as its signs say. Look for the lines marked with !")
@@ -95,16 +108,9 @@ func visit(ctx context.Context, root string, args []string, out io.Writer) error
 }
 
 // write saves the walk for the web page.
-func write(file, root string, days []day) error {
-	shops, err := shop.All(root)
-	if err != nil {
-		return err
-	}
-	lots, err := shop.EmptyLots(root, shops)
-	if err != nil {
-		return err
-	}
+func write(file, root string, days []day, lots []shop.Lot) error {
 	for i := range days {
+		var err error
 		if days[i].Files, err = days[i].Shop.Files(root); err != nil {
 			return err
 		}
@@ -135,21 +141,26 @@ func pick(ids []string) ([]customer.Customer, error) {
 }
 
 // spendDay opens a shop and its bank, lets the customers in one after another, and closes both.
-func spendDay(ctx context.Context, s shop.Shop, who []customer.Customer) day {
+func spendDay(ctx context.Context, s shop.Shop, who []customer.Customer, tell func(news string)) day {
 	b, err := bank.Open()
 	if err != nil {
 		return day{Shop: s, Closed: err.Error()}
 	}
 	defer b.Close()
+	if len(s.Install) > 0 {
+		tell(s.Name + " gets its packages: " + strings.Join(s.Install, " "))
+	}
 	if err := s.Prepare(ctx); err != nil {
 		return day{Shop: s, Closed: err.Error()}
 	}
+	tell(s.Name + " opens, and writes everything down in " + s.Log())
 	open, err := s.Open(ctx, b)
 	if err != nil {
 		return day{Shop: s, Closed: err.Error()}
 	}
 	defer open.Close()
 
+	tell("The customers are on their way to " + s.Name)
 	d := day{Shop: s}
 	address := customer.Shop{URL: open.URL, PayTo: shop.PayTo}
 	happy := 0
@@ -180,6 +191,9 @@ func (d day) print(out io.Writer, everyWord bool) int {
 		visits = append(slices.Clone(visits), *d.Inspection)
 	}
 	surprises, happy := 0, 0
+	say := func(what string) {
+		fmt.Fprintf(out, "%24s%s\n", "", strings.ReplaceAll(what, "\n", "\n"+strings.Repeat(" ", 24)))
+	}
 	for i, v := range visits {
 		c, _ := customer.Find(v.Customer)
 		reason, known := d.Unhappy[v.Customer]
@@ -196,18 +210,21 @@ func (d day) print(out io.Writer, everyWord bool) int {
 		}
 		fmt.Fprintf(out, "%s %-8s %-12s %s\n", mark, mood, v.Customer, c.Name)
 		if !v.Happy {
-			fmt.Fprintf(out, "%24s%s\n", "", v.Problem)
+			say(v.Problem)
 		}
 		switch {
 		case surprise && v.Happy:
-			fmt.Fprintf(out, "%24sshop.json says: %s\n%24sThis is solved, so take %q off its list.\n", "", reason, "", v.Customer)
+			say(fmt.Sprintf("shop.json says: %s\nThis is solved, so take %q off its list.", reason, v.Customer))
 		case surprise || everyWord:
 			for _, line := range v.Talk {
-				fmt.Fprintf(out, "%24s%s\n", "", line)
+				say(line.String())
 			}
 		}
 	}
 	fmt.Fprintf(out, "  %d of %d left happy%s\n", happy, len(d.Visits), strings.Repeat(", as the sign says", b2i(surprises == 0)))
+	if surprises > 0 {
+		fmt.Fprintf(out, "  What the shop said is in %s\n", d.Log())
+	}
 	return surprises
 }
 

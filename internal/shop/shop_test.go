@@ -3,6 +3,7 @@ package shop
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"net"
 	"net/http"
@@ -27,10 +28,15 @@ func TestMain(m *testing.M) {
 		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 		_ = cmd.Run()
 	case "a shop":
+		if !strings.HasPrefix(os.Getenv("NO_PROXY"), "127.0.0.1") {
+			panic("behind a proxy, this shop can't find its bank")
+		}
 		http.HandleFunc("GET /menu", func(http.ResponseWriter, *http.Request) {})
 		_ = http.ListenAndServe("127.0.0.1:"+os.Getenv("PORT"), nil)
+	case "a shop without a menu":
+		_ = http.ListenAndServe("127.0.0.1:"+os.Getenv("PORT"), nil)
 	case "a shop that breaks":
-		println("the door is stuck")
+		println("the door is stuck" + strings.Repeat("\n  at door", 40) + "\ngoodbye")
 		os.Exit(3)
 	}
 }
@@ -69,11 +75,16 @@ func TestSigns(t *testing.T) {
 		"unhappy customer":   {"test", func(s map[string]any) { s["unhappy"] = map[string]string{"web": "no time yet"} }, ""},
 		"folder name":        {"My_Shop", func(map[string]any) {}, `folder name "My_Shop"`},
 		"typo":               {"test", func(s map[string]any) { s["langauge"] = "Go" }, "langauge"},
-		"no keeper":          {"test", func(s map[string]any) { delete(s, "keeper") }, "keeper is missing"},
+		"no keeper":          {"test", func(s map[string]any) { delete(s, "keeper") }, "keeper has to be"},
+		"not a GitHub name":  {"test", func(s map[string]any) { s["keeper"] = "Mr. Shop" }, `not "Mr. Shop"`},
 		"no image":           {"test", func(s map[string]any) { delete(s, "image") }, "image has to name"},
 		"strange image":      {"test", func(s map[string]any) { s["image"] = "--privileged" }, "image has to name"},
 		"no start":           {"test", func(s map[string]any) { delete(s, "start") }, "start is missing"},
 		"no such code":       {"test", func(s map[string]any) { s["code"] = "main.go" }, "main.go"},
+		"no code":            {"test", func(s map[string]any) { delete(s, "code") }, "code has to name"},
+		"code in capitals":   {"test", func(s map[string]any) { s["code"] = "Shop.txt" }, `"Shop.txt"`},
+		"code is a folder":   {"test", func(s map[string]any) { s["code"] = "." }, "code has to name"},
+		"code is elsewhere":  {"test", func(s map[string]any) { s["code"] = "../test/shop.txt" }, "code has to name"},
 		"other way to pay":   {"test", func(s map[string]any) { s["made"] = "with love" }, "made has to be"},
 		"package missing":    {"test", func(s map[string]any) { s["made"] = Official }, "x402 names the package"},
 		"package by hand":    {"test", func(s map[string]any) { s["x402"] = "some-kit" }, "x402 names the package"},
@@ -94,10 +105,29 @@ func TestSigns(t *testing.T) {
 	}
 }
 
+func TestBrokenSigns(t *testing.T) {
+	for change, want := range map[string]string{"%s }": "behind the last bracket", "\ufeff%s": "byte order mark"} {
+		dir := newShop(t, t.TempDir(), "test", func(map[string]any) {})
+		sign, err := os.ReadFile(filepath.Join(dir, "shop.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "shop.json"), fmt.Appendf(nil, change, sign), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(dir); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("got %v, want something about %s", err, want)
+		}
+	}
+}
+
 func TestStreet(t *testing.T) {
 	root := t.TempDir()
 	newShop(t, root, "first", func(map[string]any) {})
 	newShop(t, root, "second", func(map[string]any) {})
+	if err := os.Mkdir(filepath.Join(root, "shops", "left-behind"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	lots := `[{"slug":"second","name":"Second","language":"Go","from":"first"},{"slug":"third","name":"Third","language":"Go","from":"first"}]`
 	if err := os.WriteFile(filepath.Join(root, "shops", "empty-lots.json"), []byte(lots), 0o644); err != nil {
 		t.Fatal(err)
@@ -105,6 +135,10 @@ func TestStreet(t *testing.T) {
 	shops, err := All(root)
 	if err != nil || len(shops) != 2 || shops[0].Slug != "first" || shops[1].Slug != "second" {
 		t.Fatalf("All: %v, %v", shops, err)
+	}
+	newShop(t, root, "third", func(s map[string]any) { s["code"] = "nowhere" })
+	if _, err := All(root); err == nil {
+		t.Error("nobody noticed that the sign of the third shop is wrong")
 	}
 	empty, err := EmptyLots(root, shops)
 	if err != nil || len(empty) != 1 || empty[0].Slug != "third" {
@@ -133,7 +167,10 @@ func TestRent(t *testing.T) {
 	}
 	lot := Lot{Slug: "new", Name: "New & Shiny", Language: "Ruby", From: "next-door"}
 
-	s, err := Rent(root, lot, "newcomer")
+	if _, err := Rent(root, lot, ""); err == nil {
+		t.Error("a shop was opened without a keeper")
+	}
+	s, err := Rent(root, lot, "@newcomer") // which also shows that nothing was left behind
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,10 +232,18 @@ func TestOpenAndClose(t *testing.T) {
 	}
 }
 
-func TestShopThatBreaks(t *testing.T) {
-	_, err := open(t, "a shop that breaks")
-	if err == nil || !strings.Contains(err.Error(), "stopped before it opened") || !strings.Contains(err.Error(), "the door is stuck") {
-		t.Errorf("got %v, want to hear that the shop stopped, and its last words", err)
+func TestShopsThatDoNotOpen(t *testing.T) {
+	warmUp = 100 * time.Millisecond
+	for be, wants := range map[string][]string{
+		"a shop that breaks":    {"stopped before it opened", "the door is stuck", "[...]", "goodbye", "shops/test/shop.log"},
+		"a shop without a menu": {"GET /menu answers 404"},
+	} {
+		_, err := open(t, be)
+		for _, want := range wants {
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("%s: got %v, want to hear %q", be, err, want)
+			}
+		}
 	}
 }
 

@@ -1,7 +1,7 @@
 package main
 
 import (
-	"flag"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -57,7 +57,7 @@ func introduce(c customer.Customer, out io.Writer) {
 // which shop is closest to it.
 func open(root string, args []string, out io.Writer) error {
 	if len(args) < 2 || len(args) > 3 {
-		return flag.ErrHelp
+		return errors.New("which framework, and what is your GitHub name? For example: mainstreet open koa your-name")
 	}
 	framework, keeper := args[0], args[1]
 	is := func(slug, name string) bool {
@@ -97,11 +97,11 @@ func open(root string, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(out, `The %[1]s shop is yours. For now it is a copy of the %[2]s shop, the closest one that is open, and needs the same tools.
+	fmt.Fprintf(out, `The %[1]s shop is yours. For now it is a copy of the %[2]s shop, the closest one that is open. So it needs the same tools, and all customers leave happy. Now make it a %[1]s shop, and keep them happy.
 
   1. Rewrite it for %[1]s: shops/%[3]s/%[4]s
-  2. Change its sign, too: in shops/%[3]s/shop.json, "image", "install" and "start" are still those of the %[2]s shop.
-  3. Let the customers in: mainstreet visit %[3]s
+  2. Change its sign, too: in shops/%[3]s/shop.json, only the name, the language and the keeper are right. The rest is from the %[2]s shop.
+  3. Let the customers in, as often as you like: mainstreet visit %[3]s
   4. When they leave happy, send a pull request.
 `, s.Name, shops[next].Name, s.Slug, s.Code)
 	return nil

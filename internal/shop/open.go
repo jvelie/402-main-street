@@ -1,6 +1,7 @@
 package shop
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -41,7 +43,8 @@ func (s Shop) Prepare(ctx context.Context) error {
 		return err
 	}
 	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("%s: %w\n%s", strings.Join(s.Install, " "), err, tail(string(out)))
+		_ = os.WriteFile(filepath.Join(s.Dir, "shop.log"), out, 0o644)
+		return fmt.Errorf("%s: %w\n%s", strings.Join(s.Install, " "), err, s.excerpt(string(out)))
 	}
 	return nil
 }
@@ -57,6 +60,9 @@ func (s Shop) Open(ctx context.Context, b *bank.Bank) (*Running, error) {
 		return nil, err
 	}
 	cmd.Env = append(cmd.Env, "PORT="+strconv.Itoa(port), "FACILITATOR_URL="+b.URL, "PAY_TO="+PayTo, "NETWORK="+bank.Network)
+	// The bank is on this computer. Behind a proxy, the shop wouldn't find it.
+	here := strings.TrimSuffix("127.0.0.1,"+cmp.Or(os.Getenv("NO_PROXY"), os.Getenv("no_proxy")), ",")
+	cmd.Env = append(cmd.Env, "NO_PROXY="+here, "no_proxy="+here)
 
 	r := &Running{URL: "http://127.0.0.1:" + strconv.Itoa(port), closed: make(chan struct{})}
 	if r.log, err = os.Create(filepath.Join(s.Dir, "shop.log")); err != nil {
@@ -73,7 +79,8 @@ func (s Shop) Open(ctx context.Context, b *bank.Bank) (*Running, error) {
 	}()
 	if err := r.waitForMenu(ctx); err != nil {
 		r.Close()
-		return nil, fmt.Errorf("%w\n%s", err, r.lastWords())
+		said, _ := os.ReadFile(r.log.Name())
+		return nil, fmt.Errorf("%w\n%s", err, s.excerpt(string(said)))
 	}
 	return r, nil
 }
@@ -85,31 +92,29 @@ func (r *Running) Close() {
 	r.log.Close()
 }
 
-// lastWords is the end of what the shop printed.
-func (r *Running) lastWords() string {
-	out, err := os.ReadFile(r.log.Name())
-	if err != nil {
-		return err.Error()
-	}
-	return tail(string(out))
-}
+// warmUp is how long a shop may answer something else before it serves its menu.
+var warmUp = 20 * time.Second
 
 // waitForMenu gives a shop five minutes, because some of them compile first.
 func (r *Running) waitForMenu(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
-	var last string
+	var answered time.Time
 	for {
-		if status, err := get(ctx, r.URL+"/menu"); err == nil && status == http.StatusOK {
+		status, err := get(ctx, r.URL+"/menu")
+		switch {
+		case err == nil && status == http.StatusOK:
 			return nil
-		} else if err == nil {
-			last = fmt.Sprintf(", GET /menu answers %d", status)
+		case err == nil && answered.IsZero():
+			answered = time.Now()
+		case err == nil && time.Since(answered) > warmUp:
+			return fmt.Errorf("the shop is there, but GET /menu answers %d", status)
 		}
 		select {
 		case <-r.closed:
 			return errors.New("the shop stopped before it opened")
 		case <-ctx.Done():
-			return fmt.Errorf("the shop didn't open in time%s", last)
+			return errors.New("the shop didn't open in time")
 		case <-time.After(200 * time.Millisecond):
 		}
 	}
@@ -185,7 +190,11 @@ func freePort() (int, error) {
 	return 0, errors.New("found no free port")
 }
 
-func tail(out string) string {
-	lines := strings.Split(strings.TrimSpace(out), "\n")
-	return "  " + strings.Join(lines[max(0, len(lines)-25):], "\n  ")
+// excerpt is the beginning and the end of what a program has printed. Some say first what went wrong, others last.
+func (s Shop) excerpt(said string) string {
+	lines := strings.Split(strings.TrimSpace(said), "\n")
+	if len(lines) > 30 {
+		lines = slices.Concat(lines[:15], []string{"[...]"}, lines[len(lines)-15:])
+	}
+	return "  " + strings.Join(lines, "\n  ") + "\n  This is in " + s.Log()
 }

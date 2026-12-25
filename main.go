@@ -43,21 +43,26 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) == 0 {
 		return flag.ErrHelp
 	}
-	root, err := findStreet()
-	if err != nil {
-		return err
-	}
 	switch command, rest := args[0], args[1:]; command {
-	case "list":
-		return list(root, out)
+	case "help", "-h", "-help", "--help":
+		return flag.ErrHelp
 	case "customers":
 		return customers(out)
-	case "visit":
-		return visit(ctx, root, rest, out)
-	case "open":
-		return open(root, rest, out)
+	case "list", "visit", "open":
+		root, err := findStreet()
+		if err != nil {
+			return err
+		}
+		switch command {
+		case "list":
+			return list(root, out)
+		case "visit":
+			return visit(ctx, root, rest, out)
+		default:
+			return open(root, rest, out)
+		}
 	default:
-		return flag.ErrHelp
+		return fmt.Errorf("there is no command %q, see: mainstreet help", command)
 	}
 }
 
@@ -73,7 +78,7 @@ func findStreet() (string, error) {
 		}
 		up := filepath.Dir(dir)
 		if up == dir {
-			return "", errors.New("there are no shops here: run this inside a copy of 402-main-street")
+			return "", errors.New("there are no shops here. Get the street, and run this inside:\n\n  git clone https://github.com/jvelie/402-main-street")
 		}
 		dir = up
 	}

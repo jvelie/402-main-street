@@ -1,6 +1,8 @@
 package main
 
 import (
+	"flag"
+	"io"
 	"strings"
 	"testing"
 
@@ -13,7 +15,7 @@ func TestSurprises(t *testing.T) {
 	sign := map[string]string{"web": "no time yet"}
 	happy := func(id string) customer.Visit { return customer.Visit{Customer: id, Happy: true} }
 	unhappy := func(id string) customer.Visit {
-		return customer.Visit{Customer: id, Problem: "no joke", Talk: []customer.Line{{Who: "shop", Said: "sorry"}}}
+		return customer.Visit{Customer: id, Problem: "no joke\nno poem", Talk: []customer.Line{{Who: "shop", Said: "sorry"}}}
 	}
 	for name, test := range map[string]struct {
 		day       day
@@ -31,10 +33,37 @@ func TestSurprises(t *testing.T) {
 			if got := test.day.print(&out, false); got != test.surprises {
 				t.Errorf("%d surprises, want %d", got, test.surprises)
 			}
-			if !strings.Contains(out.String(), test.says) {
-				t.Errorf("doesn't say %q:\n%s", test.says, &out)
+			if !strings.Contains(out.String(), test.says) || strings.Contains(out.String(), "\nno poem") {
+				t.Errorf("doesn't say %q, or not in the right place:\n%s", test.says, &out)
 			}
 		})
+	}
+}
+
+func TestWrongCommands(t *testing.T) {
+	check := func(args, says string) {
+		t.Helper()
+		if err := run(t.Context(), strings.Fields(args), io.Discard); err == nil || !strings.Contains(err.Error(), says) {
+			t.Errorf("%s: got %v, want to hear %s", args, err, says)
+		}
+	}
+	for args, says := range map[string]string{
+		"vist express":           `no command "vist"`,
+		"visit":                  "which shop?",
+		"visit -job 1 express":   "-job",
+		"visit nobody":           `no shop called "nobody"`,
+		"visit express somebody": `no customer called "somebody"`,
+		"open":                   "which framework",
+	} {
+		check(args, says)
+	}
+
+	// Somebody who only has the program can still ask for help.
+	t.Chdir(t.TempDir())
+	check("list", "git clone")
+	check("help", flag.ErrHelp.Error())
+	if err := run(t.Context(), []string{"customers"}, io.Discard); err != nil {
+		t.Error(err)
 	}
 }
 

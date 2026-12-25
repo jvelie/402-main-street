@@ -20,6 +20,8 @@ func TestOpen(t *testing.T) {
 		"MyFramework me express": {"myframework", "The MyFramework shop is yours"},
 		"koa me nobody":          {"", `no shop called "nobody"`},
 		"../koa me express":      {"", "can't be the name of a folder"},
+		"koa @me":                {"koa", "The Koa shop is yours"},
+		"koa":                    {"", "what is your GitHub name?"},
 	} {
 		t.Run(args, func(t *testing.T) {
 			root := t.TempDir()

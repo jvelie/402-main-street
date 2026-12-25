@@ -6,7 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -51,26 +54,33 @@ type Lot struct {
 }
 
 var (
-	slug  = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
-	image = regexp.MustCompile(`^[a-z0-9][\w./:@-]*$`)
+	slug   = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
+	image  = regexp.MustCompile(`^[a-z0-9][\w./:@-]*$`)
+	github = regexp.MustCompile(`^[a-zA-Z0-9]+(-[a-zA-Z0-9]+)*$`)
 )
 
 // Load reads the sign of the shop in a folder.
 func Load(dir string) (Shop, error) {
-	path := filepath.Join(dir, "shop.json")
-	raw, err := os.ReadFile(path)
+	file := filepath.Join(dir, "shop.json")
+	raw, err := os.ReadFile(file)
 	if err != nil {
 		return Shop{}, err
+	}
+	if bytes.HasPrefix(raw, []byte("\ufeff")) {
+		return Shop{}, fmt.Errorf("%s starts with a byte order mark: save it as UTF-8 without one", file)
 	}
 	var s Shop
 	sign := json.NewDecoder(bytes.NewReader(raw))
 	sign.DisallowUnknownFields()
 	if err := sign.Decode(&s); err != nil {
-		return Shop{}, fmt.Errorf("%s: %w", path, err)
+		return Shop{}, fmt.Errorf("%s: %w", file, err)
+	}
+	if _, err := sign.Token(); err != io.EOF {
+		return Shop{}, fmt.Errorf("%s: there is something behind the last bracket", file)
 	}
 	s.Slug, s.Dir = filepath.Base(dir), dir
 	if err := s.check(); err != nil {
-		return Shop{}, fmt.Errorf("%s: %w", path, err)
+		return Shop{}, fmt.Errorf("%s: %w", file, err)
 	}
 	return s, nil
 }
@@ -85,16 +95,12 @@ func (s Shop) check() error {
 	say(slug.MatchString(s.Slug), "the folder name %q may only have a-z, 0-9 and single dashes", s.Slug)
 	say(s.Name != "", "name is missing")
 	say(s.Language != "", "language is missing")
-	say(s.Keeper != "", "keeper is missing: put your GitHub name there")
+	say(github.MatchString(s.Keeper), "keeper has to be your GitHub name, not %q", s.Keeper)
 	say(image.MatchString(s.Image), "image has to name a Docker image that has everything the shop needs, not %q", s.Image)
 	say(len(s.Start) > 0, "start is missing: how does the shop open?")
 	say(slices.Contains([]string{Official, Community, ByHand}, s.Made), "made has to be %q, %q or %q", Official, Community, ByHand)
 	say((s.Made == ByHand) == (s.X402 == ""), "x402 names the package that takes the payments, unless the shop is made by hand")
-	if s.Code == "" {
-		say(false, "code is missing: which file should people read?")
-	} else if _, err := os.Stat(filepath.Join(s.Dir, s.Code)); err != nil {
-		say(false, "code: %w", err)
-	}
+	say(s.hasFile(s.Code), "code has to name the file that people should read, and there is no file %q in this folder", s.Code)
 	for id, why := range s.Unhappy {
 		c, known := customer.Find(id)
 		say(known, "unhappy: there is no customer %q", id)
@@ -104,7 +110,17 @@ func (s Shop) check() error {
 	return errors.Join(wrong...)
 }
 
-// All reads every shop on the street, in alphabetical order.
+// hasFile tells whether a file is in the shop's folder. Windows doesn't care about capital letters, but Linux does.
+func (s Shop) hasFile(name string) bool {
+	if !fs.ValidPath(name) {
+		return false
+	}
+	files, _ := os.ReadDir(filepath.Join(s.Dir, path.Dir(name)))
+	return slices.ContainsFunc(files, func(f fs.DirEntry) bool { return f.Name() == path.Base(name) && f.Type().IsRegular() })
+}
+
+// All reads every shop on the street, in alphabetical order. A folder without a sign is not a shop. Git leaves
+// such folders behind, with only a shop.log or some packages in them.
 func All(root string) ([]Shop, error) {
 	folders, err := os.ReadDir(filepath.Join(root, "shops"))
 	if err != nil {
@@ -116,31 +132,34 @@ func All(root string) ([]Shop, error) {
 		if !f.IsDir() {
 			continue
 		}
-		s, err := Load(filepath.Join(root, "shops", f.Name()))
-		if err != nil {
+		switch s, err := Load(filepath.Join(root, "shops", f.Name())); {
+		case err == nil:
+			shops = append(shops, s)
+		case !errors.Is(err, fs.ErrNotExist):
 			wrong = append(wrong, err)
-			continue
 		}
-		shops = append(shops, s)
 	}
 	return shops, errors.Join(wrong...)
 }
 
 // EmptyLots reads which shops are still missing. A lot stops being empty when its shop opens.
 func EmptyLots(root string, shops []Shop) ([]Lot, error) {
-	path := filepath.Join(root, "shops", "empty-lots.json")
-	raw, err := os.ReadFile(path)
+	file := filepath.Join(root, "shops", "empty-lots.json")
+	raw, err := os.ReadFile(file)
 	if err != nil {
 		return nil, err
 	}
 	var lots []Lot
 	if err := json.Unmarshal(raw, &lots); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
+		return nil, fmt.Errorf("%s: %w", file, err)
 	}
 	return slices.DeleteFunc(lots, func(l Lot) bool {
 		return slices.ContainsFunc(shops, func(s Shop) bool { return s.Slug == l.Slug })
 	}), nil
 }
+
+// Log is the file with everything that the shop has printed.
+func (s Shop) Log() string { return "shops/" + s.Slug + "/shop.log" }
 
 // Describe says in a few words how the shop takes payments.
 func (s Shop) Describe() string {

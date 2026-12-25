@@ -13,6 +13,9 @@ import (
 
 // Rent opens a shop on an empty lot. It starts as a copy of the shop next door, with its own sign.
 func Rent(root string, lot Lot, keeper string) (Shop, error) {
+	if keeper = strings.TrimPrefix(keeper, "@"); !github.MatchString(keeper) {
+		return Shop{}, fmt.Errorf("%q can't be a GitHub name", keeper)
+	}
 	if !slug.MatchString(lot.Slug) {
 		return Shop{}, fmt.Errorf("%q can't be the name of a folder here: use only a-z, 0-9 and single dashes", lot.Slug)
 	}
