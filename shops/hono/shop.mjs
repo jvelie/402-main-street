@@ -97,7 +97,10 @@ const remember = (shop) => async (request) => {
 
   const first = orders.get(key) ?? orders.get(id);
   if (first?.id === id && first.url === request.url) return (await first.answer).clone();
-  if (first) return Response.json({ error: "this payment or order number is already in use" }, { status: 409 });
+  if (first) {
+    const headers = { "Access-Control-Allow-Origin": "*" }; // cors() doesn't see this answer
+    return Response.json({ error: "this payment or order number is already in use" }, { status: 409, headers });
+  }
 
   const answer = Promise.resolve(shop(request));
   const order = { id, url: request.url, answer };
