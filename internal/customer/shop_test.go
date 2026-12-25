@@ -58,6 +58,7 @@ type mistakes struct {
 	sellsHeads    bool   // takes money for a HEAD request
 	impatient     bool   // gives the bank five seconds
 	takesLateAsNo bool   // treats a pending payment as a failed one
+	lateIsNews    bool   // asks again about a pending payment, but then takes "used up" for a no
 	givesUp       bool   // doesn't ask again when the bank's answer got lost
 	usedIsPaid    bool   // takes a payment that is used up for one that it has collected
 	noBankNoCry   bool   // hands over the goods if it can't reach the bank
@@ -363,14 +364,13 @@ func (s *shop) writeReceipt(w http.ResponseWriter, paid said) {
 // collect asks the bank for the money.
 func (s *shop) collect(signed string) said {
 	paid, err := s.askBank("settle", signed)
-	if err != nil && !s.givesUp {
-		// The payment was good a moment ago. If it is used up now, it was used by the question
-		// whose answer got lost, so the money is here.
+	late := paid.ErrorReason == "settlement_pending"
+	if err != nil && !s.givesUp || late && !s.takesLateAsNo {
+		// The payment was good a moment ago. If it is used up now, it was used by the first question,
+		// so the money is here.
 		paid, err = s.askBank("settle", signed)
-		paid.Success = paid.Success || paid.ErrorReason == "invalid_exact_evm_nonce_already_used"
-	}
-	if err == nil && paid.ErrorReason == "settlement_pending" && !s.takesLateAsNo {
-		paid, err = s.askBank("settle", signed)
+		used := paid.ErrorReason == "invalid_exact_evm_nonce_already_used"
+		paid.Success = paid.Success || used && !(late && s.lateIsNews)
 	}
 	if s.usedIsPaid && paid.ErrorReason == "invalid_exact_evm_nonce_already_used" || s.noBankNoCry && err != nil {
 		return said{Success: true}

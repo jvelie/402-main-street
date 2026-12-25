@@ -85,25 +85,29 @@ func send(w http.ResponseWriter, status int, body any) {
 	_ = json.NewEncoder(w).Encode(body)
 }
 
-// patientBank checks and collects the payments. If its answer gets lost, it asks again: the payment was
-// good a moment ago and nobody else is using it, so if it is used up now, the lost answer was a yes.
-// (Only the customer could have cancelled it in that second. If you sell something expensive, look for the
-// money on the blockchain.)
+// patientBank checks and collects the payments. If its answer gets lost, or the money is still on its way, it
+// gets asked again. The payment was good a moment ago and nobody else is using it, so if it is used up now,
+// that was us: it's paid. (Only the customer could have cancelled it in that second. If you sell something
+// expensive, look for the money on the blockchain.)
 type patientBank struct{ x402.FacilitatorClient }
 
 func (b patientBank) Settle(ctx context.Context, payment, price []byte) (*x402.SettleResponse, error) {
 	ctx = context.WithoutCancel(ctx) // the package gives a whole order 30 seconds, but the money may move after that
+	receipt, err := b.ask(ctx, payment, price)
+	if err == nil && receipt.ErrorReason != x402.ErrSettlementPending {
+		return receipt, nil
+	}
+	receipt, err = b.ask(ctx, payment, price)
+	if err == nil && receipt.ErrorReason == "invalid_exact_evm_nonce_already_used" {
+		receipt.Success, receipt.ErrorReason = true, ""
+	}
+	return receipt, err
+}
+
+func (b patientBank) ask(ctx context.Context, payment, price []byte) (*x402.SettleResponse, error) {
 	receipt, err := b.FacilitatorClient.Settle(ctx, payment, price)
-	no := new(x402.SettleError)
-	if err == nil || errors.As(err, &no) {
-		return receipt, err // the bank did answer
-	}
-	receipt, err = b.FacilitatorClient.Settle(ctx, payment, price)
-	if errors.As(err, &no) { // some banks say no with status 400
-		receipt = &x402.SettleResponse{ErrorReason: no.ErrorReason, Payer: no.Payer, Network: no.Network}
-	}
-	if receipt != nil && receipt.ErrorReason == "invalid_exact_evm_nonce_already_used" {
-		receipt.Success, receipt.ErrorReason, err = true, "", nil
+	if no := new(x402.SettleError); errors.As(err, &no) { // some banks say no with status 400
+		return &x402.SettleResponse{ErrorReason: no.ErrorReason, Payer: no.Payer, Transaction: no.Transaction, Network: no.Network}, nil
 	}
 	return receipt, err
 }

@@ -39,17 +39,17 @@ async def song():
 menu = {"joke": joke, "poem": poem, "song": song}
 
 
-# The bank checks and collects the payments. If its answer gets lost, ask again: the payment was good a
-# moment ago and nobody else is using it, so if it is used up now, the lost answer was a yes. (Only the
-# customer could have cancelled it in that second. If you sell something expensive, look for the money
-# on the blockchain.)
+# The bank checks and collects the payments. If its answer gets lost, or the money is still on its way, ask
+# again. The payment was good a moment ago and nobody else is using it, so if it is used up now, that was us:
+# it's paid. (Only the customer could have cancelled it in that second. If you sell something expensive, look
+# for the money on the blockchain.)
 class Bank(HTTPFacilitatorClient):
     async def settle(self, payment, price):
         try:
-            return await super().settle(payment, price)
-        except SettleError as error:
-            # If the money is still on its way, the x402 package asks again itself, but not if the bank says so with
-            # status 400, as Coinbase's does. Anything else is a no.
+            receipt = await super().settle(payment, price)
+            if receipt.error_reason != "settlement_pending":
+                return receipt
+        except SettleError as error:  # some banks say no with status 400
             if error.error_reason != "settlement_pending":
                 raise
         except Exception:

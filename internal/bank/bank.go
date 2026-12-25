@@ -33,6 +33,7 @@ type Trouble struct {
 	BadLine   bool          // the first answer about collecting the money gets lost, the second arrives, and so on
 	Blunt     bool          // the bank says no with status 400, like Coinbase's, and not with 200, like x402's example
 	Generous  bool          // the bank overlooks small mistakes in a payment, like some real ones do
+	Offices   bool          // every second question goes to an office that doesn't know what is on its way at the other
 }
 
 // Call is one question a shop asked the bank.
@@ -45,9 +46,9 @@ type Call struct {
 type Bank struct {
 	URL string // what a shop gets as FACILITATOR_URL
 
-	chain    *chain
-	provider provider
-	server   *http.Server
+	chain   *chain
+	offices [2]provider
+	server  *http.Server
 
 	mu       sync.Mutex
 	watchers map[common.Address]func(Call)
@@ -59,6 +60,12 @@ type provider interface {
 	GetSupported() x402.SupportedResponse
 	Verify(ctx context.Context, payload, requirements []byte) (*x402.VerifyResponse, error)
 	Settle(ctx context.Context, payload, requirements []byte) (*x402.SettleResponse, error)
+}
+
+func newOffice(money *chain) provider {
+	return x402.Newx402Facilitator().
+		Register([]x402.Network{Network}, exact.NewExactEvmScheme(money, nil)).
+		RegisterV1([]x402.Network{OldNetwork}, exactv1.NewExactEvmSchemeV1(money, nil))
 }
 
 // Open opens a bank on a free local port.
@@ -74,16 +81,14 @@ func Open() (*Bank, error) {
 		chain:    money,
 		watchers: map[common.Address]func(Call){},
 		settled:  map[common.Address]int{},
-		provider: x402.Newx402Facilitator().
-			Register([]x402.Network{Network}, exact.NewExactEvmScheme(money, nil)).
-			RegisterV1([]x402.Network{OldNetwork}, exactv1.NewExactEvmSchemeV1(money, nil)),
+		offices:  [2]provider{newOffice(money), newOffice(money)},
 	}
 	desk := http.NewServeMux()
 	desk.HandleFunc("GET /facilitator/supported", func(w http.ResponseWriter, _ *http.Request) {
-		reply(w, http.StatusOK, b.provider.GetSupported())
+		reply(w, http.StatusOK, b.offices[0].GetSupported())
 	})
-	desk.HandleFunc("POST /facilitator/verify", b.desk("verify", b.verify))
-	desk.HandleFunc("POST /facilitator/settle", b.desk("settle", b.settle))
+	desk.HandleFunc("POST /facilitator/verify", b.desk("verify", verify))
+	desk.HandleFunc("POST /facilitator/settle", b.desk("settle", settle))
 	b.server = &http.Server{Handler: desk, ReadHeaderTimeout: 10 * time.Second}
 	go b.server.Serve(listener)
 	return b, nil
@@ -163,7 +168,7 @@ func (q question) network() x402.Network {
 }
 
 // desk reads a question, applies the customer's trouble, and tells the customer what is answered.
-func (b *Bank) desk(what string, answer func(context.Context, question) (yes bool, body any, summary string)) http.HandlerFunc {
+func (b *Bank) desk(what string, answer func(context.Context, provider, question) (yes bool, body any, summary string)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var q question
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&q); err != nil {
@@ -203,7 +208,13 @@ func (b *Bank) desk(what string, answer func(context.Context, question) (yes boo
 		// A payment that is on its way doesn't stop because the shop hangs up.
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), time.Minute)
 		defer cancel()
-		yes, body, summary := answer(ctx, q)
+		office := b.offices[0]
+		if trouble.Offices {
+			b.mu.Lock()
+			office = b.offices[b.settled[payer]%2]
+			b.mu.Unlock()
+		}
+		yes, body, summary := answer(ctx, office, q)
 		status := http.StatusOK
 		if !yes && trouble.Blunt {
 			status = http.StatusBadRequest
@@ -225,8 +236,8 @@ func (b *Bank) desk(what string, answer func(context.Context, question) (yes boo
 	}
 }
 
-func (b *Bank) verify(ctx context.Context, q question) (bool, any, string) {
-	ok, err := b.provider.Verify(ctx, q.Payload, q.Requirements)
+func verify(ctx context.Context, office provider, q question) (bool, any, string) {
+	ok, err := office.Verify(ctx, q.Payload, q.Requirements)
 	if err == nil {
 		return true, ok, "valid"
 	}
@@ -238,8 +249,8 @@ func (b *Bank) verify(ctx context.Context, q question) (bool, any, string) {
 	return false, no, "not valid, " + no.InvalidReason
 }
 
-func (b *Bank) settle(ctx context.Context, q question) (bool, any, string) {
-	ok, err := b.provider.Settle(ctx, q.Payload, q.Requirements)
+func settle(ctx context.Context, office provider, q question) (bool, any, string) {
+	ok, err := office.Settle(ctx, q.Payload, q.Requirements)
 	if err == nil {
 		return true, ok, "paid"
 	}

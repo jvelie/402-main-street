@@ -226,6 +226,18 @@ func TestTroubles(t *testing.T) {
 			t.Errorf("second answer: %+v", second)
 		}
 	})
+	t.Run("two offices", func(t *testing.T) {
+		b := openBank(t)
+		payer, payment := sign(t, price())
+		b.OpenAccount(payer, nil)
+		b.Trouble(payer, Trouble{Pending: true, Offices: true})
+		for i, reason := range []string{"settlement_pending", "invalid_exact_evm_nonce_already_used"} {
+			got, _ := b.ask(t, "settle", payment, price())
+			if got.Success || got.Reason != reason || len(b.Statement(payer)) != 1 {
+				t.Errorf("answer %d: %+v", i+1, got)
+			}
+		}
+	})
 	t.Run("generous", func(t *testing.T) {
 		b := openBank(t)
 		payer, payment := sign(t, price())

@@ -362,20 +362,29 @@ var All = []Customer{
 	},
 	{
 		ID: "lost", Group: BadLuck, Name: "Pays, but the shop never hears of it",
-		Story: "The bank takes the money, but the line to the shop breaks before it can say so. The customer comes back with the same payment.",
+		Story: "The bank takes the money, but the line to the shop breaks before it can say so. Another time, it says that the payment is still on its way, and when the shop asks again, that it is used up.",
 		Wants: "the joke, for one cent",
 		Rule:  docs + "core-concepts/client-server",
 		visit: func(t *trip) error {
-			payment, err := t.sign("joke")
-			if err != nil {
-				return err
+			for _, trouble := range []bank.Trouble{
+				{BadLine: true, Blunt: true},
+				{Pending: true, Offices: true, Blunt: true},
+				{Pending: true, Offices: true},
+			} {
+				payment, err := t.sign("joke")
+				if err != nil {
+					return err
+				}
+				t.trouble(trouble)
+				a := t.order("joke", payment)
+				if !a.has("joke") {
+					a = t.comeBack("joke", payment)
+				}
+				if err := t.fair("joke", a); err != nil {
+					return err
+				}
 			}
-			t.trouble(bank.Trouble{BadLine: true, Blunt: true})
-			a := t.order("joke", payment)
-			if !a.has("joke") {
-				a = t.comeBack("joke", payment)
-			}
-			return t.fair("joke", a)
+			return nil
 		},
 	},
 

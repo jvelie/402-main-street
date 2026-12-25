@@ -14,16 +14,18 @@ import { menu } from "../../menu";
 
 const { FACILITATOR_URL, PAY_TO, NETWORK } = process.env;
 
-// The bank checks and collects the payments. If its answer gets lost, ask again: the payment was good a
-// moment ago and nobody else is using it, so if it is used up now, the lost answer was a yes. (Only the
-// customer could have cancelled it in that second. If you sell something expensive, look for the money
-// on the blockchain.)
+// The bank checks and collects the payments. If its answer gets lost, or the money is still on its way, ask
+// again. The payment was good a moment ago and nobody else is using it, so if it is used up now, that was us:
+// it's paid. (Only the customer could have cancelled it in that second. If you sell something expensive, look
+// for the money on the blockchain.)
 class Bank extends HTTPFacilitatorClient {
   async settle(payment, price) {
     try {
-      return await super.settle(payment, price);
+      const receipt = await super.settle(payment, price);
+      if (receipt.errorReason !== "settlement_pending") return receipt;
     } catch (error) {
-      if (error instanceof SettleError) throw error; // the bank did answer, and it was a no
+      // Some banks say no with status 400.
+      if (error instanceof SettleError && error.errorReason !== "settlement_pending") throw error;
     }
     const receipt = await super.settle(payment, price).catch((error) => error);
     if (receipt.errorReason === "invalid_exact_evm_nonce_already_used") {
