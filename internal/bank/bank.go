@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math/big"
+	"mime"
 	"net"
 	"net/http"
 	"strings"
@@ -24,12 +25,14 @@ import (
 
 // Trouble is what goes wrong at the bank for one customer. The zero value is an ordinary day.
 type Trouble struct {
-	Closed   bool          // the bank answers 503
-	Broke    bool          // the customer's money is gone by the time the shop collects it
-	Takes    time.Duration // how long a payment takes to be confirmed
-	Pending  bool          // the first confirmation is late, so the bank first answers settlement_pending
-	BadLine  bool          // the first answer about collecting the money gets lost, the second arrives, and so on
-	Generous bool          // the bank overlooks small mistakes in a payment, like some real ones do
+	Closed    bool          // the bank answers 503
+	Broke     bool          // the customer's money is gone by the time the shop collects it
+	Cancelled bool          // the customer cancels the payment on the blockchain before the shop collects it
+	Takes     time.Duration // how long a payment takes to be confirmed
+	Pending   bool          // the first confirmation is late, so the bank first answers settlement_pending
+	BadLine   bool          // the first answer about collecting the money gets lost, the second arrives, and so on
+	Blunt     bool          // the bank says no with status 400, like Coinbase's, and not with 200, like x402's example
+	Generous  bool          // the bank overlooks small mistakes in a payment, like some real ones do
 }
 
 // Call is one question a shop asked the bank.
@@ -122,19 +125,35 @@ func (b *Bank) Statement(payer common.Address) []Transfer {
 
 // question is the body of a verify or settle request.
 type question struct {
+	Version      int             `json:"x402Version"`
 	Payload      json.RawMessage `json:"paymentPayload"`
 	Requirements json.RawMessage `json:"paymentRequirements"`
 }
 
-// payer finds out who is paying, for both versions of the protocol.
-func (q question) payer() common.Address {
+// check tells what is wrong with a question. Real banks don't answer those, either.
+func (q question) check(contentType string) string {
+	var payment struct{ X402Version int }
+	_ = json.Unmarshal(q.Payload, &payment)
+	switch kind, _, _ := mime.ParseMediaType(contentType); {
+	case kind != "application/json":
+		return "the Content-Type has to be application/json"
+	case len(q.Payload) == 0 || len(q.Requirements) == 0:
+		return "paymentPayload or paymentRequirements is missing"
+	case q.Version == 0 || q.Version != payment.X402Version:
+		return "x402Version has to be there, and the same as in paymentPayload"
+	}
+	return ""
+}
+
+// authorization finds the signed payment, for both versions of the protocol.
+func (q question) authorization() authorization {
 	var p struct {
 		Payload struct {
-			Authorization struct{ From string }
+			Authorization struct{ From, Nonce string }
 		}
 	}
 	_ = json.Unmarshal(q.Payload, &p)
-	return common.HexToAddress(p.Payload.Authorization.From)
+	return authorization{common.HexToAddress(p.Payload.Authorization.From), common.HexToHash(p.Payload.Authorization.Nonce)}
 }
 
 func (q question) network() x402.Network {
@@ -144,14 +163,15 @@ func (q question) network() x402.Network {
 }
 
 // desk reads a question, applies the customer's trouble, and tells the customer what is answered.
-func (b *Bank) desk(what string, answer func(context.Context, question) (any, string)) http.HandlerFunc {
+func (b *Bank) desk(what string, answer func(context.Context, question) (yes bool, body any, summary string)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var q question
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&q); err != nil {
 			reply(w, http.StatusBadRequest, map[string]string{"error": "the request body is not JSON"})
 			return
 		}
-		payer := q.payer()
+		payment := q.authorization()
+		payer := payment.payer
 		note := func(said string) {
 			b.mu.Lock()
 			watch := b.watchers[payer]
@@ -160,13 +180,16 @@ func (b *Bank) desk(what string, answer func(context.Context, question) (any, st
 				watch(Call{What: what, Answer: said})
 			}
 		}
-		if len(q.Payload) == 0 || len(q.Requirements) == 0 {
-			note("400, paymentPayload or paymentRequirements is missing")
-			reply(w, http.StatusBadRequest, map[string]string{"error": "Missing paymentPayload or paymentRequirements"})
+		if wrong := q.check(r.Header.Get("Content-Type")); wrong != "" {
+			note("400, " + wrong)
+			reply(w, http.StatusBadRequest, map[string]string{"error": wrong})
 			return
 		}
 		b.chain.mu.Lock()
 		trouble := b.chain.troubles[payer]
+		if trouble.Cancelled && what == "settle" {
+			b.chain.spent[payment] = true
+		}
 		b.chain.mu.Unlock()
 		if trouble.Closed {
 			note("503, the bank is closed")
@@ -180,7 +203,11 @@ func (b *Bank) desk(what string, answer func(context.Context, question) (any, st
 		// A payment that is on its way doesn't stop because the shop hangs up.
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), time.Minute)
 		defer cancel()
-		body, summary := answer(ctx, q)
+		yes, body, summary := answer(ctx, q)
+		status := http.StatusOK
+		if !yes && trouble.Blunt {
+			status = http.StatusBadRequest
+		}
 
 		if what == "settle" {
 			b.mu.Lock()
@@ -194,33 +221,34 @@ func (b *Bank) desk(what string, answer func(context.Context, question) (any, st
 			}
 		}
 		note(summary)
-		reply(w, http.StatusOK, body)
+		reply(w, status, body)
 	}
 }
 
-func (b *Bank) verify(ctx context.Context, q question) (any, string) {
+func (b *Bank) verify(ctx context.Context, q question) (bool, any, string) {
 	ok, err := b.provider.Verify(ctx, q.Payload, q.Requirements)
 	if err == nil {
-		return ok, "valid"
+		return true, ok, "valid"
 	}
-	no := x402.VerifyResponse{InvalidReason: "unexpected_verify_error", InvalidMessage: err.Error(), Payer: q.payer().Hex()}
+	no := x402.VerifyResponse{InvalidReason: "unexpected_verify_error", InvalidMessage: err.Error(),
+		Payer: q.authorization().payer.Hex()}
 	if known := new(x402.VerifyError); errors.As(err, &known) {
 		no.InvalidReason, no.InvalidMessage = known.InvalidReason, known.InvalidMessage
 	}
-	return no, "not valid, " + no.InvalidReason
+	return false, no, "not valid, " + no.InvalidReason
 }
 
-func (b *Bank) settle(ctx context.Context, q question) (any, string) {
+func (b *Bank) settle(ctx context.Context, q question) (bool, any, string) {
 	ok, err := b.provider.Settle(ctx, q.Payload, q.Requirements)
 	if err == nil {
-		return ok, "paid"
+		return true, ok, "paid"
 	}
 	no := x402.SettleResponse{ErrorReason: "unexpected_settle_error", ErrorMessage: err.Error(),
-		Payer: q.payer().Hex(), Network: q.network()}
+		Payer: q.authorization().payer.Hex(), Network: q.network()}
 	if known := new(x402.SettleError); errors.As(err, &known) {
 		no.ErrorReason, no.ErrorMessage, no.Transaction = known.ErrorReason, known.ErrorMessage, known.Transaction
 	}
-	return no, "not paid, " + no.ErrorReason
+	return false, no, "not paid, " + no.ErrorReason
 }
 
 // tidy reads a payment like banks that are less strict than the official Go code. The official code in Python

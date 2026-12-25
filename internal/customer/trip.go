@@ -169,10 +169,28 @@ func (a answer) String() string {
 	return fmt.Sprintf("%d %s", a.status, http.StatusText(a.status))
 }
 
-// has tells whether an answer contains the thing the customer ordered.
+// has tells whether an answer contains the thing the customer ordered, and not just "undefined".
 func (a answer) has(item string) bool {
 	var goods struct{ Item, Text string }
-	return a.status == http.StatusOK && json.Unmarshal(a.body, &goods) == nil && goods.Item == item && goods.Text != ""
+	return a.status == http.StatusOK && json.Unmarshal(a.body, &goods) == nil && goods.Item == item && len(goods.Text) >= 20
+}
+
+// check says what is wrong if the thing that the customer ordered isn't there.
+func (a answer) check(item string) error {
+	switch {
+	case a.has(item):
+		return nil
+	case a.status == http.StatusOK:
+		return fmt.Errorf("got something else instead of the %s: %.80s", item, a.body)
+	default:
+		return fmt.Errorf("got %s instead of the %s", a, item)
+	}
+}
+
+// public tells whether anybody on the way to the customer may keep an answer, and give it to others.
+func (a answer) public() bool {
+	rules := strings.ToLower(strings.Join(a.head.Values("Cache-Control"), ","))
+	return strings.Contains(rules, "public") || strings.Contains(rules, "s-maxage")
 }
 
 // order asks for something, with a payment or without.
@@ -184,10 +202,15 @@ func (t *trip) order(item string, p *payment) answer {
 	return t.get(what, "/buy?item="+item, p, nil)
 }
 
-// comeBack orders again with a payment that was sent before. If the shop asks for a moment, the customer waits.
+// comeBack orders again with a payment that was sent before.
 func (t *trip) comeBack(item string, p *payment) answer {
+	return t.patiently("comes back for the "+item+", with the same payment", item, p)
+}
+
+// patiently orders something. If the shop asks for a moment, the customer waits and orders again.
+func (t *trip) patiently(what, item string, p *payment) answer {
 	for start := time.Now(); ; {
-		a := t.get("comes back for the "+item+", with the same payment", "/buy?item="+item, p, nil)
+		a := t.get(what, "/buy?item="+item, p, nil)
 		moment, busy := a.busy()
 		if !busy || time.Since(start)+moment > patience {
 			return a
@@ -212,9 +235,13 @@ func (t *trip) orderAndMeanwhile(item string, p *payment, do func()) answer {
 // busy tells whether the shop is still working on the order, and when the customer should ask again.
 func (a answer) busy() (time.Duration, bool) {
 	switch a.status {
-	case http.StatusConflict, http.StatusTooEarly, http.StatusTooManyRequests, http.StatusServiceUnavailable:
-		seconds, err := strconv.Atoi(a.head.Get("Retry-After"))
-		return time.Duration(max(seconds, 1)) * time.Second, err == nil
+	case http.StatusAccepted, http.StatusConflict, http.StatusTooEarly, http.StatusTooManyRequests, http.StatusServiceUnavailable:
+		later := a.head.Get("Retry-After")
+		if seconds, err := strconv.Atoi(later); err == nil {
+			return max(time.Duration(seconds)*time.Second, time.Second), true
+		}
+		date, err := http.ParseTime(later)
+		return max(time.Until(date), time.Second), err == nil
 	}
 	return 0, false
 }
@@ -328,21 +355,18 @@ func (t *trip) charges(expected int) int {
 
 // fair is nil if the customer has what they ordered and paid for it once.
 func (t *trip) fair(item string, a answer) error {
-	paid := t.charges(1)
+	paid, missing := t.charges(1), a.check(item)
 	switch {
-	case a.has(item) && paid == 1:
-		return nil
-	case a.has(item) && paid == 0:
-		return fmt.Errorf("got the %s, but the shop never collected the money", item)
-	case a.has(item):
-		return fmt.Errorf("got the %s, but paid %d times", item, paid)
-	case a.status == http.StatusOK:
-		return fmt.Errorf("got something else instead of the %s: %.80s", item, a.body)
+	case missing != nil && paid > 0:
+		return fmt.Errorf("paid, but %w", missing)
+	case missing != nil:
+		return missing
 	case paid == 0:
-		return fmt.Errorf("got %s instead of the %s", a, item)
-	default:
-		return fmt.Errorf("paid, but got %s instead of the %s", a, item)
+		return fmt.Errorf("got the %s, but the shop never collected the money", item)
+	case paid > 1:
+		return fmt.Errorf("got the %s, but paid %d times", item, paid)
 	}
+	return nil
 }
 
 // turnedAway is nil if the customer was told what is wrong and kept the money.

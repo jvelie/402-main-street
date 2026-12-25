@@ -1,6 +1,7 @@
 package customer
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -8,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/x402-foundation/x402/go/v2/extensions/paymentidentifier"
 
 	"github.com/jvelie/402-main-street/internal/bank"
 )
@@ -33,8 +36,13 @@ var All = []Customer{
 		Story: "Looks at the menu, which is free.",
 		Wants: "the menu",
 		visit: func(t *trip) error {
-			if a := t.get("reads the menu", "/menu", nil, nil); a.status != http.StatusOK {
+			a := t.get("reads the menu", "/menu", nil, nil)
+			if a.status != http.StatusOK {
 				return fmt.Errorf("got %s instead of the menu", a)
+			}
+			var menu []string
+			if err := json.Unmarshal(a.body, &menu); err != nil || !slices.Contains(menu, "joke") || !slices.Contains(menu, "poem") {
+				return fmt.Errorf("the menu isn't a list with a joke and a poem: %.80s", a.body)
 			}
 			return nil
 		},
@@ -45,11 +53,14 @@ var All = []Customer{
 		Wants: "to be told that it costs one cent, and where to pay",
 		Rule:  specs + "transports-v2/http.md",
 		visit: func(t *trip) error {
-			price, err := t.priceOf("joke")
-			if err != nil {
+			a := t.order("joke", nil)
+			if _, err := t.read(a); err != nil {
 				return err
 			}
-			return price.check(t.shop.PayTo)
+			if a.public() {
+				return errors.New("Cache-Control lets others on the way keep the price notice, and give it to somebody else")
+			}
+			return nil
 		},
 	},
 	{
@@ -66,26 +77,37 @@ var All = []Customer{
 		},
 	},
 	{
-		ID: "receipt", Group: Ordinary, Name: "Keeps the receipt",
-		Story: "Buys a joke and compares the receipt with the bank statement.",
-		Wants: "a receipt that names the payment",
+		ID: "receipt", Group: Ordinary, Name: "Keeps the receipts",
+		Story: "Buys a poem, and a joke while the shop is still busy with the poem. Then compares both receipts with the bank statement.",
+		Wants: "the poem and the joke, for one cent each, and a receipt for each payment",
 		Rule:  docs + "guides/testing-your-x402-resource",
 		visit: func(t *trip) error {
-			payment, err := t.sign("joke")
+			first, err := t.sign("poem")
 			if err != nil {
 				return err
 			}
-			a := t.order("joke", payment)
-			if err := t.fair("joke", a); err != nil {
+			price, err := t.priceOf("joke")
+			if err != nil {
 				return err
 			}
-			receipt, err := a.receipt()
+			second, err := t.wallet.sign(t, price, "")
 			if err != nil {
-				return fmt.Errorf("got no receipt: %w", err)
+				return err
 			}
-			if paid := t.statement()[0].Tx; !receipt.Success || receipt.Transaction != paid {
-				return fmt.Errorf("the receipt says success=%t, transaction=%q, but the bank says %s",
-					receipt.Success, receipt.Transaction, paid)
+			var joke answer
+			poem := t.orderAndMeanwhile("poem", first, func() { joke = t.order("joke", second) })
+			paid := t.charges(2)
+			if err := errors.Join(poem.check("poem"), joke.check("joke")); err != nil {
+				return fmt.Errorf("paid %d times, but %w", paid, err)
+			}
+			if paid != 2 {
+				return fmt.Errorf("got the poem and the joke, but paid %d times", paid)
+			}
+			if err := errors.Join(t.compare(poem, first), t.compare(joke, second)); err != nil {
+				return err
+			}
+			if poem.public() || joke.public() {
+				return errors.New("Cache-Control lets others on the way keep the goods, and give them away for free")
 			}
 			return nil
 		},
@@ -133,7 +155,7 @@ var All = []Customer{
 			if err != nil {
 				return err
 			}
-			payment, err := t.signFor("joke", today.withAmount("5000"))
+			payment, err := t.signFor("joke", today.changed("5000", t.shop.PayTo), "")
 			if err != nil {
 				return err
 			}
@@ -143,17 +165,34 @@ var All = []Customer{
 	},
 	{
 		ID: "refused", Group: Trouble, Name: "Can't pay after all",
-		Story: "The payment looks good, but the money is gone by the time the shop collects it.",
-		Wants: "to be told that the payment failed",
+		Story: "The payment looks good, but the money is gone by the time the shop collects it. Later there is money again, and the customer comes back with the same payment.",
+		Wants: "to be told that the payment failed, and the joke for one cent when there is money",
 		Rule:  docs + "guides/testing-your-x402-resource",
 		visit: func(t *trip) error {
-			payment, err := t.sign("joke")
+			price, err := t.priceOf("joke")
+			if err != nil {
+				return err
+			}
+			payment, err := t.signFor("joke", price, paymentidentifier.GeneratePaymentID(""))
 			if err != nil {
 				return err
 			}
 			t.trouble(bank.Trouble{Broke: true})
 			a := t.order("joke", payment)
-			return t.turnedAway(a, a.status >= 400, "to hear that the payment failed")
+			if err := t.turnedAway(a, a.status >= 400, "to hear that the payment failed"); err != nil {
+				return err
+			}
+			if receipt, err := a.receipt(); err == nil && receipt.Success {
+				return errors.New("the payment failed, but the receipt says that it worked")
+			}
+
+			t.trouble(bank.Trouble{})
+			t.bank.OpenAccount(t.wallet.address, t.hear)
+			t.note("customer", "has money again")
+			if err := t.fair("joke", t.comeBack("joke", payment)); err != nil {
+				return fmt.Errorf("there is money again, but the customer %w", err)
+			}
+			return nil
 		},
 	},
 	{
@@ -166,7 +205,7 @@ var All = []Customer{
 			if err != nil {
 				return err
 			}
-			t.trouble(bank.Trouble{BadLine: true})
+			t.trouble(bank.Trouble{BadLine: true, Blunt: true})
 			var joke answer
 			poem := t.orderAndMeanwhile("poem", payment, func() { joke = t.order("joke", payment) })
 			if joke.has("joke") && poem.has("poem") {
@@ -223,7 +262,7 @@ var All = []Customer{
 	},
 	{
 		ID: "dropped", Group: BadLuck, Name: "Loses the connection while waiting",
-		Story: "The connection breaks before the poem is finished. The customer comes right back with the same payment. It has no order number, because many programs don't send one.",
+		Story: "The connection breaks before the poem is finished. The customer's program is a simple one: it comes right back with the same payment, and doesn't send back what else was on the price notice.",
 		Wants: "the poem, for one cent",
 		Rule:  docs + "core-concepts/client-server",
 		visit: func(t *trip) error {
@@ -231,8 +270,7 @@ var All = []Customer{
 			if err != nil {
 				return err
 			}
-			price.extensions = nil // no order number
-			payment, err := t.signFor("poem", price)
+			payment, err := t.signFor("poem", price.bare(), "")
 			if err != nil {
 				return err
 			}
@@ -244,7 +282,7 @@ var All = []Customer{
 	},
 	{
 		ID: "dropped-late", Group: BadLuck, Name: "Loses the connection while paying",
-		Story: "The connection breaks when the money has moved, but the joke hasn't. A little later, the customer comes back with the same payment and order number.",
+		Story: "The connection breaks when the money has moved, but the joke hasn't. A little later, the customer comes back with the same payment.",
 		Wants: "the joke, for one cent",
 		Rule:  docs + "core-concepts/client-server",
 		visit: func(t *trip) error {
@@ -264,41 +302,44 @@ var All = []Customer{
 		ID: "restarted", Group: BadLuck, Name: "Starts all over",
 		Story: "The connection breaks, and the customer's program starts all over. It signs a new payment for the same order number.",
 		Wants: "the poem, for one cent",
-		Rule:  specs + "extensions/payment_identifier.md",
+		Rule:  docs + "extensions/payment-identifier",
 		visit: func(t *trip) error {
-			first, err := t.sign("poem")
+			price, err := t.priceOf("poem")
+			if err != nil {
+				return err
+			}
+			first, err := t.signFor("poem", price, paymentidentifier.GeneratePaymentID(""))
 			if err != nil {
 				return err
 			}
 			if a := t.get("orders the poem, with a payment", "/buy?item=poem", first, whileMaking); a.status != 0 {
 				return t.fair("poem", a)
 			}
-			price, err := t.priceOf("poem")
-			if err != nil {
+			if price, err = t.priceOf("poem"); err != nil {
 				return err
 			}
 			second, err := t.wallet.sign(t, price, first.number)
 			if err != nil {
 				return err
 			}
-			a := t.get("orders the poem again, with a new payment for the same order", "/buy?item=poem", second, nil)
-			if a.status == http.StatusConflict { // the shop knows the order, so the first payment still counts
-				a = t.comeBack("poem", first)
-			}
-			return t.fair("poem", a)
+			return t.fair("poem", t.patiently("orders the poem again, with a new payment for the same order number", "poem", second))
 		},
 	},
 	{
 		ID: "slow", Group: BadLuck, Name: "Has a slow payment",
 		Story: "The bank needs six seconds to confirm the payment.",
-		Wants: "the joke, for one cent",
+		Wants: "the joke and the receipt, for one cent",
 		visit: func(t *trip) error {
 			payment, err := t.sign("joke")
 			if err != nil {
 				return err
 			}
 			t.trouble(bank.Trouble{Takes: 6 * time.Second})
-			return t.fair("joke", t.order("joke", payment))
+			a := t.order("joke", payment)
+			if err := t.fair("joke", a); err != nil {
+				return err
+			}
+			return t.compare(a, payment)
 		},
 	},
 	{
@@ -311,7 +352,7 @@ var All = []Customer{
 			if err != nil {
 				return err
 			}
-			t.trouble(bank.Trouble{Pending: true})
+			t.trouble(bank.Trouble{Pending: true, Blunt: true})
 			a := t.order("joke", payment)
 			if !a.has("joke") {
 				a = t.comeBack("joke", payment)
@@ -329,7 +370,7 @@ var All = []Customer{
 			if err != nil {
 				return err
 			}
-			t.trouble(bank.Trouble{BadLine: true})
+			t.trouble(bank.Trouble{BadLine: true, Blunt: true})
 			a := t.order("joke", payment)
 			if !a.has("joke") {
 				a = t.comeBack("joke", payment)
@@ -340,11 +381,14 @@ var All = []Customer{
 
 	{
 		ID: "web", Group: Extra, Name: "Shops from a web page",
-		Story: "Buys a joke with JavaScript on another website, where the browser hides everything the shop doesn't allow.",
+		Story: "Reads the menu and buys a joke with JavaScript on another website, where the browser hides everything the shop doesn't allow.",
 		Wants: "the joke and the receipt, for one cent",
 		Rule:  specs + "transports-v2/http.md#browser-clients",
 		visit: func(t *trip) error {
 			t.origin = "https://customer.example"
+			if err := t.get("reads the menu", "/menu", nil, nil).shows(t.origin, ""); err != nil {
+				return fmt.Errorf("can't see the menu: %w", err)
+			}
 			ask := t.order("joke", nil)
 			price, err := t.read(ask)
 			if err != nil {

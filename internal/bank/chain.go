@@ -39,7 +39,8 @@ var (
 // Transfer is money that moved.
 type Transfer struct {
 	From, To common.Address
-	Units    *big.Int // 10000 units of USDC are one cent
+	Units    *big.Int    // 10000 units of USDC are one cent
+	Nonce    common.Hash // the number of the signed payment
 	Tx       string
 }
 
@@ -135,9 +136,9 @@ func (c *chain) batch(data []byte) ([]byte, error) {
 // checkTransfer applies the coin's own rules to a transferWithAuthorization call, in the order and
 // with the messages of the USDC contract.
 func (c *chain) checkTransfer(args []any) (Transfer, authorization, error) {
-	t := Transfer{From: args[0].(common.Address), To: args[1].(common.Address), Units: args[2].(*big.Int)}
+	auth := authorization{args[0].(common.Address), args[5].([32]byte)}
+	t := Transfer{From: auth.payer, To: args[1].(common.Address), Units: args[2].(*big.Int), Nonce: auth.nonce}
 	after, before := args[3].(*big.Int), args[4].(*big.Int)
-	auth := authorization{t.From, args[5].([32]byte)}
 
 	now := big.NewInt(time.Now().Unix())
 	switch {

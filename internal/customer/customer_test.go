@@ -1,11 +1,13 @@
 package customer
 
 import (
+	"net/http"
 	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jvelie/402-main-street/internal/bank"
 )
@@ -36,7 +38,7 @@ func visitAll(t *testing.T, m mistakes) map[string]Visit {
 
 // Every mistake has to upset the customers it hurts, and nobody else.
 func TestCustomersNoticeMistakes(t *testing.T) {
-	everyoneWhoPays := "buy receipt broken wrong closed double dropped dropped-late restarted slow pending lost web"
+	everyoneWhoPays := "price buy receipt broken wrong oldprice refused friends closed double dropped dropped-late restarted slow pending lost web"
 	for name, c := range map[string]struct {
 		mistakes mistakes
 		unhappy  string
@@ -44,9 +46,13 @@ func TestCustomersNoticeMistakes(t *testing.T) {
 		"no mistakes": {mistakes{}, ""},
 		// Version 1 has no order numbers, and its provider has no words for a pending or a used payment.
 		"version 1":                         {mistakes{oldVersion: true}, "dropped-late restarted pending lost"},
-		"wrong price":                       {mistakes{price: "20000"}, "price"},
-		"a price nobody can pay":            {mistakes{price: "1000001"}, everyoneWhoPays + " friends price refused"},
-		"no name for the coin":              {mistakes{noCoinName: true}, everyoneWhoPays + " price"},
+		"no menu":                           {mistakes{noMenu: true}, "menu"},
+		"wrong price":                       {mistakes{price: "20000"}, everyoneWhoPays},
+		"wrong price for the poem":          {mistakes{dearPoem: true}, "receipt friends double dropped restarted"},
+		"takes other coins, too":            {mistakes{coinsFirst: true}, ""},
+		"only takes numbered orders":        {mistakes{wantsNumbers: true}, ""},
+		"lets others keep the price":        {mistakes{publicPrice: true}, "price"},
+		"no name for the coin":              {mistakes{noCoinName: true}, everyoneWhoPays},
 		"believes the customer's price":     {mistakes{believes: true}, "oldprice"},
 		"collects first":                    {mistakes{collectsFirst: true}, "broken wrong"},
 		"collects even if the order failed": {mistakes{collectsBlind: true}, "broken wrong"},
@@ -54,13 +60,21 @@ func TestCustomersNoticeMistakes(t *testing.T) {
 		"forgets what it delivered":         {mistakes{forgets: true}, "friends dropped dropped-late restarted"},
 		"starts again while it is busy":     {mistakes{startsAgain: true}, "friends dropped restarted"},
 		"ignores the order number":          {mistakes{ignoresNumber: true}, "restarted"},
+		"only looks at who paid":            {mistakes{onlyWallets: true}, "receipt"},
+		"remembers that a payment failed":   {mistakes{remembersNo: true}, "refused"},
 		// When the customer comes back, the sale is over, and the payment is public: the shop can't know who they are.
 		"asks the customer to wait":         {mistakes{asksToWait: true}, "dropped"},
-		"needs an order number":             {mistakes{needsNumber: true}, "dropped"},
+		"has no tickets":                    {mistakes{noTickets: true}, "dropped-late"},
+		"needs a ticket or number":          {mistakes{needsTicket: true}, "dropped"},
+		"insists on the first payment":      {mistakes{wantsTheFirst: true}, "restarted"},
 		"gives the bank five seconds":       {mistakes{impatient: true, givesUp: true}, "slow lost"},
+		"doesn't wait for a slow bank":      {mistakes{impatient: true, givesUp: true, noBankNoCry: true}, "slow"},
 		"takes a pending payment for a no":  {mistakes{takesLateAsNo: true}, "pending"},
 		"gives up when an answer gets lost": {mistakes{givesUp: true}, "lost"},
-		"no receipt":                        {mistakes{noReceipt: true}, "receipt"},
+		"doesn't listen to a no with a 400": {mistakes{onlyHearsOK: true}, "lost"},
+		"no receipt":                        {mistakes{noReceipt: true}, "receipt slow"},
+		"a receipt for a failed payment":    {mistakes{falseReceipt: true}, "refused"},
+		"lets others keep the goods":        {mistakes{isGenerous: true}, "receipt"},
 		"doesn't talk to web pages":         {mistakes{noBrowsers: true}, "web"},
 		"hides its own errors":              {mistakes{hidesErrors: true}, "broken wrong"},
 	} {
@@ -86,15 +100,23 @@ func TestInspectorNoticesMistakes(t *testing.T) {
 		problem  string
 	}{
 		"no mistakes":                     {mistakes{}, ""},
+		"only takes numbered orders":      {mistakes{wantsNumbers: true}, ""},
 		"asks the customer to wait":       {mistakes{asksToWait: true}, ""},
-		"starts again while it is busy":   {mistakes{startsAgain: true}, "a joke and a poem for one payment|paid, but got"},
-		"ignores the order number":        {mistakes{ignoresNumber: true}, "paid 2 times for one order number"},
-		"remembers only the order number": {mistakes{onlyNumbers: true}, "capital letters"},
+		"insists on the first payment":    {mistakes{wantsTheFirst: true}, "but once got 409"},
+		"only looks at the order number":  {mistakes{onlyLooksAtID: true}, "a joke with the order number of the poem"},
+		"starts again while it is busy":   {mistakes{startsAgain: true}, "for one payment|paid, but got|for one order number"},
+		"ignores the order number":        {mistakes{ignoresNumber: true}, "paid [23] times for one order number"},
+		"remembers only the order number": {mistakes{onlyNumbers: true}, "for one payment|paid, but got"},
 		"doesn't look at the spelling":    {mistakes{readsLoosely: true}, "capital letters"},
-		"trusts anybody with a payment":   {mistakes{trustsAnybody: true}, "and another order number"},
-		"never forgets a sale":            {mistakes{neverForgets: true}, "no order number"},
-		"stumbles over nonsense":          {mistakes{stumbles: true}, "500"},
+		"trusts anybody with a payment":   {mistakes{trustsAnybody: true}, "sent it with an order number"},
+		"never forgets a sale":            {mistakes{neverForgets: true}, "sent it with nothing else"},
+		"has one ticket for everybody":    {mistakes{oneTicket: true}, "sent it with what was on the price notice"},
+		"stumbles over nonsense":          {mistakes{stumbles: true}, "instead of a payment, and got 500"},
+		"stumbles over odd extensions":    {mistakes{stumblesLater: true}, "extensions 7, and got 500"},
 		"takes money for a HEAD request":  {mistakes{sellsHeads: true}, "HEAD"},
+		"believes the customer's price":   {mistakes{believes: true}, "another wallet than the shop's"},
+		"takes a used payment for a sale": {mistakes{usedIsPaid: true}, "a payment that was cancelled"},
+		"sells while the bank is closed":  {mistakes{noBankNoCry: true}, "the bank was closed and nobody paid"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -114,17 +136,45 @@ func TestInspectorNoticesMistakes(t *testing.T) {
 	}
 }
 
-// This mistake spoils the shop for whoever comes next, so its customer has to come alone.
-func TestShopThatNeverReopens(t *testing.T) {
-	b, err := bank.Open()
-	if err != nil {
-		t.Fatal(err)
+// These mistakes spoil the shop for whoever else is there, so their customers have to come alone.
+func TestMistakesThatUpsetEverybody(t *testing.T) {
+	for id, c := range map[string]struct {
+		mistakes mistakes
+		problem  string
+	}{
+		"closed":  {mistakes{closesForGood: true}, "open again"},
+		"receipt": {mistakes{mixesOrders: true}, "something else instead of the poem"},
+	} {
+		b, err := bank.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer b.Close()
+		customer, _ := Find(id)
+		if v := customer.Send(t.Context(), openShop(t, b, c.mistakes), b); v.Happy || !strings.Contains(v.Problem, c.problem) {
+			t.Errorf("%s: happy=%t, %q", id, v.Happy, v.Problem)
+		}
 	}
-	defer b.Close()
-	closed, _ := Find("closed")
-	v := closed.Send(t.Context(), openShop(t, b, mistakes{closesForGood: true}), b)
-	if v.Happy || !strings.Contains(v.Problem, "open again") {
-		t.Errorf("happy=%t, %q", v.Happy, v.Problem)
+}
+
+func TestBusyShop(t *testing.T) {
+	soon := time.Now().Add(5 * time.Second).UTC().Format(http.TimeFormat)
+	for _, c := range []struct {
+		status int
+		later  string
+		wait   time.Duration // 0 if this isn't a shop that asks for a moment
+	}{
+		{409, "3", 3 * time.Second},
+		{503, "0", time.Second},
+		{202, "2", 2 * time.Second},
+		{503, soon, 5 * time.Second},
+		{409, "", 0},
+		{402, "3", 0},
+	} {
+		wait, busy := answer{status: c.status, head: http.Header{"Retry-After": {c.later}}}.busy()
+		if busy != (c.wait > 0) || busy && (wait > c.wait || wait < c.wait-2*time.Second) {
+			t.Errorf("%d with Retry-After %q: busy=%t, wait=%s", c.status, c.later, busy, wait)
+		}
 	}
 }
 

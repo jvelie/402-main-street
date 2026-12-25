@@ -175,6 +175,32 @@ func TestTroubles(t *testing.T) {
 			t.Errorf("got %+v", got)
 		}
 	})
+	t.Run("blunt", func(t *testing.T) {
+		b := openBank(t)
+		payer, payment := sign(t, price())
+		b.OpenAccount(payer, nil)
+		b.Trouble(payer, Trouble{Blunt: true})
+		if got, _ := b.ask(t, "settle", payment, price()); got.Status != http.StatusOK || !got.Success {
+			t.Errorf("first answer: %+v", got)
+		}
+		got, _ := b.ask(t, "settle", payment, price())
+		if got.Status != http.StatusBadRequest || got.Success || got.Reason != "invalid_exact_evm_nonce_already_used" {
+			t.Errorf("second answer: %+v", got)
+		}
+	})
+	t.Run("cancelled", func(t *testing.T) {
+		b := openBank(t)
+		payer, payment := sign(t, price())
+		b.OpenAccount(payer, nil)
+		b.Trouble(payer, Trouble{Cancelled: true})
+		if got, _ := b.ask(t, "verify", payment, price()); !got.IsValid {
+			t.Errorf("the payment should look good at first: %+v", got)
+		}
+		got, _ := b.ask(t, "settle", payment, price())
+		if got.Success || got.Reason != "invalid_exact_evm_nonce_already_used" || len(b.Statement(payer)) != 0 {
+			t.Errorf("got %+v", got)
+		}
+	})
 	t.Run("slow", func(t *testing.T) {
 		b := openBank(t)
 		payer, payment := sign(t, price())

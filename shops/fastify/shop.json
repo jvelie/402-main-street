@@ -19,10 +19,10 @@
     "shop.mjs"
   ],
   "unhappy": {
-    "dropped": "The shop forgets an order when the connection breaks. See `orders` in the Express shop.",
-    "dropped-late": "The shop forgets an order when the connection breaks. See `orders` in the Express shop.",
-    "restarted": "The shop doesn't ask for order numbers. See `orders` in the Express shop.",
+    "dropped": "The shop forgets an order when the connection breaks. See `remember` in the Express shop.",
+    "dropped-late": "The shop forgets an order when the connection breaks. See `remember` in the Express shop.",
+    "restarted": "The shop doesn't offer order numbers. See `extensions` and `remember` in the Express shop.",
     "lost": "The shop gives up when the bank's answer gets lost. See `Bank` in the Express shop.",
-    "web": "Web pages may not read the price. See `cors` in the Express shop."
+    "web": "Web pages on other sites may not read the shop's answers. See `cors` in the Express shop."
   }
 }

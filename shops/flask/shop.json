@@ -16,8 +16,9 @@
   "unhappy": {
     "dropped": "The shop forgets an order when the connection breaks. See `remember` in the FastAPI shop.",
     "dropped-late": "The shop forgets an order when the connection breaks. See `remember` in the FastAPI shop.",
-    "restarted": "The shop doesn't ask for order numbers. See `remember` in the FastAPI shop.",
+    "restarted": "The shop doesn't offer order numbers. See `extensions` and `remember` in the FastAPI shop.",
+    "pending": "If the bank says \"still on its way\" with status 400, the official package doesn't ask again. See `Bank` in the FastAPI shop.",
     "lost": "The shop gives up when the bank's answer gets lost. See `Bank` in the FastAPI shop.",
-    "web": "Web pages may not read the price. See `CORSMiddleware` in the FastAPI shop."
+    "web": "Web pages on other sites may not read the shop's answers. See `CORSMiddleware` in the FastAPI shop."
   }
 }

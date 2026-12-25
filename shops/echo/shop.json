@@ -19,6 +19,6 @@
   "unhappy": {
     "dropped-late": "The shop forgets an order when the connection breaks. See `remember` in the net/http shop.",
     "lost": "The shop gives up when the bank's answer gets lost. See `patientBank` in the net/http shop.",
-    "web": "Web pages may not read the price. See `openToWebPages` in the net/http shop."
+    "web": "Web pages on other sites may not read the shop's answers. See `openToWebPages` in the net/http shop."
   }
 }

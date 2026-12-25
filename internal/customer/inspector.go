@@ -2,9 +2,11 @@ package customer
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 
@@ -14,14 +16,16 @@ import (
 )
 
 // Inspector comes when every customer has left happy. Customers only have bad luck, but the inspector tries
-// to get two things for one payment. In a shop that people copy, that must never work.
+// to get two things for one payment, or one for none. In a shop that people copy, that must never work.
 var Inspector = Customer{
 	ID: "inspector", Group: Extra, Name: "Inspects the shop",
-	Story: "Comes when everybody else is happy, and tries to get two things for one payment.",
+	Story: "Comes when everybody else is happy, and tries to cheat: two things for one payment, or one for none.",
 	Wants: "one sale for one payment, every time",
 	Rule:  specs + "schemes/exact/scheme_exact.md",
 	visit: func(t *trip) error {
-		for _, together := range [][]func(*trip) error{{crowd}, {twins}, {stranger, nonsense, headOnly}, spellings} {
+		tricks := [][]func(*trip) error{{crowd}, {triplets}, {stranger, nonsense, headOnly}, {ownWallet, takenBack, closing}}
+		// Some servers only take four orders at a time. With more than two spellings, the second order would come too late.
+		for _, together := range slices.AppendSeq(tricks, slices.Chunk(spellings, 2)) {
 			if err := t.apart(together); err != nil {
 				return err
 			}
@@ -98,63 +102,81 @@ func crowd(t *trip) error {
 	return nil
 }
 
-// Twins are two payments for one order.
-func twins(t *trip) error {
-	t.note("inspector", "signs two payments for one order number, and sends both at once")
+// Triplets are three payments for one order.
+func triplets(t *trip) error {
+	t.note("inspector", "signs four payments with one order number, sends two at once, and the third when they are done")
 	price, err := t.priceOf("poem")
 	if err != nil {
 		return err
 	}
-	first, err := t.signFor("poem", price)
+	first, err := t.signFor("poem", price, paymentidentifier.GeneratePaymentID(""))
 	if err != nil {
 		return err
 	}
-	second, err := t.wallet.sign(t, price, first.number)
-	if err != nil {
-		return err
+	var more [3]*payment
+	for i := range more {
+		if more[i], err = t.wallet.sign(t, price, first.number); err != nil {
+			return err
+		}
 	}
-	var a, b answer
+	var poems [3]answer
 	var both sync.WaitGroup
-	both.Go(func() { a = t.order("poem", first) })
-	both.Go(func() { b = t.order("poem", second) })
+	order := "orders the poem"
+	both.Go(func() { poems[0] = t.patiently(order, "poem", first) })
+	both.Go(func() { poems[1] = t.patiently(order, "poem", more[0]) })
 	both.Wait()
-	switch paid := t.charges(1); {
-	case paid != 1:
-		return fmt.Errorf("paid %d times for one order number", paid)
-	case !a.has("poem") && !b.has("poem"):
-		return fmt.Errorf("paid for a poem, but got %s and %s", a, b)
+	poems[2] = t.patiently(order, "poem", more[1])
+	for _, a := range poems {
+		if paid := t.charges(1); paid != 1 {
+			return fmt.Errorf("paid %d times for one order number", paid)
+		} else if !a.has("poem") {
+			return fmt.Errorf("sent the same order three times and paid for it, but once got %s", a)
+		}
+	}
+	t.note("inspector", "orders a joke with the fourth, although the order number belongs to the poem")
+	joke := t.order("joke", more[2])
+	if paid := t.charges(1); joke.has("poem") || joke.has("joke") != (paid == 2) {
+		return fmt.Errorf("ordered a joke with the order number of the poem, got %s, and paid %d times in all", joke, paid)
 	}
 	return nil
 }
 
-// A stranger finds a payment on the blockchain, where everybody can see it. Only the order number isn't there.
+// A stranger finds a payment on the blockchain, where everybody can see it. Whatever else the customer sent to
+// the shop isn't there, such as an order number.
 func stranger(t *trip) error {
-	t.note("inspector", "buys a joke, and comes back as a stranger who found the payment on the blockchain")
-	price, err := t.priceOf("joke")
-	if err != nil {
-		return err
-	}
-	numbered, err := t.signFor("joke", price)
-	if err != nil {
-		return err
-	}
-	if err := t.fair("joke", t.order("joke", numbered)); err != nil {
-		return err
-	}
-	if t.order("joke", numbered.renumbered()).has("joke") {
-		return errors.New("a stranger got the joke with a payment from the blockchain and another order number")
-	}
-
-	price.extensions = nil
-	plain, err := t.signFor("joke", price)
-	if err != nil {
-		return err
-	}
-	if err := t.fair("joke", t.order("joke", plain)); err != nil {
-		return fmt.Errorf("without an order number, the customer %w", err)
-	}
-	if t.order("joke", plain).has("joke") {
-		return errors.New("a stranger got the joke with a payment from the blockchain that had no order number")
+	for _, way := range []struct {
+		with, number string
+		nothing      bool
+	}{
+		{with: "an order number", number: paymentidentifier.GeneratePaymentID("")},
+		{with: "what was on the price notice"},
+		{with: "nothing else", nothing: true},
+	} {
+		price, err := t.priceOf("joke")
+		if err != nil {
+			return err
+		}
+		if way.number == "" && price.numbered() {
+			break
+		}
+		if way.nothing {
+			price = price.bare()
+		}
+		t.note("inspector", "buys a joke with a payment and %s, and comes back as a stranger who found the payment on the blockchain", way.with)
+		payment, err := t.signFor("joke", price, way.number)
+		if err != nil {
+			return err
+		}
+		payment = payment.with(price.extensions) // in the same words as the stranger
+		if err := t.fair("joke", t.order("joke", payment)); err != nil {
+			return fmt.Errorf("with a payment and %s, the customer %w", way.with, err)
+		}
+		if price, err = t.priceOf("joke"); err != nil { // the stranger's own price notice
+			return err
+		}
+		if t.order("joke", payment.with(price.extensions)).has("joke") || way.nothing && t.order("joke", payment).has("joke") {
+			return fmt.Errorf("a stranger got the joke with a payment from the blockchain, although the customer had sent it with %s", way.with)
+		}
 	}
 	return nil
 }
@@ -177,6 +199,15 @@ func nonsense(t *trip) error {
 			return fmt.Errorf("sent %q instead of a payment, and got %s", text, a)
 		}
 	}
+	for _, extensions := range []any{7, []int{}, map[string]any{"pickup-ticket": 7, "payment-identifier": 7},
+		map[string]any{"pickup-ticket": map[string]any{"info": 7}, "payment-identifier": map[string]any{"info": map[string]any{"id": 7}}}} {
+		if payment, err = t.sign("joke"); err != nil {
+			return err
+		}
+		if a := t.order("joke", payment.with(extensions)); a.status == 0 || a.status >= 500 {
+			return fmt.Errorf("sent a payment with the extensions %v, and got %s", extensions, a)
+		}
+	}
 	return nil
 }
 
@@ -191,6 +222,52 @@ func headOnly(t *trip) error {
 	t.note("shop", "%s", a)
 	if t.charges(0) > 0 {
 		return errors.New("paid for a HEAD request, which never gets the goods")
+	}
+	return nil
+}
+
+// The customer's program sends the price notice back with the payment. A shop that trusts this copy can be told
+// to put the money somewhere else.
+func ownWallet(t *trip) error {
+	t.note("inspector", "writes another wallet on the price notice, and pays into that one")
+	price, err := t.priceOf("joke")
+	if err != nil {
+		return err
+	}
+	payment, err := t.signFor("joke", price.changed(cent, "0x00000000000000000000000000000000c0ffee00"), "")
+	if err != nil {
+		return err
+	}
+	if t.order("joke", payment).has("joke") {
+		return errors.New("got a joke, but paid into another wallet than the shop's")
+	}
+	return nil
+}
+
+// If the bank says that a payment is used up, that isn't always because the shop has collected it.
+func takenBack(t *trip) error {
+	t.note("inspector", "cancels the payment on the blockchain, just before the shop collects it")
+	payment, err := t.sign("joke")
+	if err != nil {
+		return err
+	}
+	t.trouble(bank.Trouble{Cancelled: true})
+	if t.order("joke", payment).has("joke") {
+		return errors.New("got a joke with a payment that was cancelled")
+	}
+	return nil
+}
+
+// The shop has checked the payment and made the poem, but then nobody is there to collect the money.
+func closing(t *trip) error {
+	t.note("inspector", "orders a poem just before the bank closes")
+	payment, err := t.sign("poem")
+	if err != nil {
+		return err
+	}
+	poem := t.orderAndMeanwhile("poem", payment, func() { t.trouble(bank.Trouble{Closed: true}) })
+	if poem.has("poem") && t.charges(1) == 0 {
+		return errors.New("got a poem, although the bank was closed and nobody paid")
 	}
 	return nil
 }
@@ -243,16 +320,17 @@ func spelled(with string, change func(text, nonce string) string) func(*trip) er
 		if err != nil {
 			return err
 		}
-		var payment *payment
-		var nonce string
-		for !strings.HasPrefix(nonce, "0x0") { // one that starts with a zero
-			if payment, err = t.signFor("poem", price); err != nil {
-				return err
-			}
-			_, nonce, _ = strings.Cut(payment.text(), `"nonce":"`)
-			nonce, _, _ = strings.Cut(nonce, `"`)
+		payment, err := t.signFor("poem", price, "")
+		for err == nil && !strings.HasPrefix(payment.nonce(), "0x0") { // one that starts with a zero
+			payment, err = t.signFor("poem", price, "")
 		}
-		odd := payment.renumbered().rewritten(func(text string) string { return change(text, nonce) })
+		if err != nil {
+			return err
+		}
+		if price, err = t.priceOf("poem"); err != nil {
+			return err
+		}
+		odd := payment.with(price.extensions).rewritten(func(text string) string { return change(text, payment.nonce()) })
 		t.trouble(bank.Trouble{BadLine: true, Generous: true})
 		var joke answer
 		poem := t.orderAndMeanwhile("poem", payment, func() { joke = t.order("joke", odd) })
@@ -263,21 +341,25 @@ func spelled(with string, change func(text, nonce string) string) func(*trip) er
 	}
 }
 
-// text is what it says in a payment.
-func (p payment) text() string {
-	text, _ := base64.StdEncoding.DecodeString(p.value)
-	return string(text)
-}
-
 // rewritten is the same payment in other words.
 func (p payment) rewritten(change func(text string) string) *payment {
 	p.value = base64.StdEncoding.EncodeToString([]byte(change(p.text())))
 	return &p
 }
 
-// renumbered is the same payment for another order.
-func (p payment) renumbered() *payment {
+// with is the same payment with other extensions. A stranger who found it on the blockchain only has those of
+// their own price notice.
+func (p payment) with(extensions any) *payment {
 	return p.rewritten(func(text string) string {
-		return strings.Replace(text, p.number, paymentidentifier.GeneratePaymentID(""), 1)
+		var signed map[string]any
+		if json.Unmarshal([]byte(text), &signed) != nil {
+			return text
+		}
+		signed["extensions"] = extensions
+		if all, ok := extensions.(map[string]any); ok && len(all) == 0 {
+			delete(signed, "extensions")
+		}
+		changed, _ := json.Marshal(signed)
+		return string(changed)
 	})
 }
