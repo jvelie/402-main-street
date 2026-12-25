@@ -32,7 +32,8 @@ type mistakes struct {
 	ignoresNo     bool   // hands over the goods although the payment failed
 	forgets       bool   // doesn't remember what it already delivered
 	startsAgain   bool   // doesn't notice that it is still working on an order that comes in again
-	asksToWait    bool   // says "come back in a second" while it is working on it (not a mistake either)
+	asksToWait    bool   // says "come back in a second" while it is working on it
+	needsNumber   bool   // lets everybody wait for the first answer, but only gives it to those with an order number
 	ignoresNumber bool   // doesn't notice a new payment for an order it knows
 	onlyNumbers   bool   // remembers the number of an order, but not its payment
 	readsLoosely  bool   // takes a nonce as it comes, without a look at how it is written
@@ -175,6 +176,10 @@ func (s *shop) sell(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		<-earlier.ready
+	}
+	if s.needsNumber && number(signed) == "" {
+		send(w, 409, map[string]string{"error": "this payment or order number is already in use"})
+		return
 	}
 	if earlier.write == nil {
 		s.serve(w, r, signed)

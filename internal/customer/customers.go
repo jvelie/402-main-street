@@ -223,11 +223,16 @@ var All = []Customer{
 	},
 	{
 		ID: "dropped", Group: BadLuck, Name: "Loses the connection while waiting",
-		Story: "The connection breaks before the poem is finished. The customer comes right back with the same payment.",
+		Story: "The connection breaks before the poem is finished. The customer comes right back with the same payment. It has no order number, because many programs don't send one.",
 		Wants: "the poem, for one cent",
 		Rule:  docs + "core-concepts/client-server",
 		visit: func(t *trip) error {
-			payment, err := t.sign("poem")
+			price, err := t.priceOf("poem")
+			if err != nil {
+				return err
+			}
+			price.extensions = nil // no order number
+			payment, err := t.signFor("poem", price)
 			if err != nil {
 				return err
 			}
@@ -239,7 +244,7 @@ var All = []Customer{
 	},
 	{
 		ID: "dropped-late", Group: BadLuck, Name: "Loses the connection while paying",
-		Story: "The connection breaks when the money has moved, but the joke hasn't. A little later, the customer comes back with the same payment.",
+		Story: "The connection breaks when the money has moved, but the joke hasn't. A little later, the customer comes back with the same payment and order number.",
 		Wants: "the joke, for one cent",
 		Rule:  docs + "core-concepts/client-server",
 		visit: func(t *trip) error {

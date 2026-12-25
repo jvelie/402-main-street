@@ -54,7 +54,9 @@ func TestCustomersNoticeMistakes(t *testing.T) {
 		"forgets what it delivered":         {mistakes{forgets: true}, "friends dropped dropped-late restarted"},
 		"starts again while it is busy":     {mistakes{startsAgain: true}, "friends dropped restarted"},
 		"ignores the order number":          {mistakes{ignoresNumber: true}, "restarted"},
-		"asks the customer to wait":         {mistakes{asksToWait: true}, ""},
+		// When the customer comes back, the sale is over, and the payment is public: the shop can't know who they are.
+		"asks the customer to wait":         {mistakes{asksToWait: true}, "dropped"},
+		"needs an order number":             {mistakes{needsNumber: true}, "dropped"},
 		"gives the bank five seconds":       {mistakes{impatient: true, givesUp: true}, "slow lost"},
 		"takes a pending payment for a no":  {mistakes{takesLateAsNo: true}, "pending"},
 		"gives up when an answer gets lost": {mistakes{givesUp: true}, "lost"},

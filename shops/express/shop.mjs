@@ -75,16 +75,17 @@ app.use(async (req, res, next) => {
 
   const order = { payment, url: req.originalUrl, done: pay(req, res, next) };
   keys.forEach((key) => orders.set(key, order));
-  await order.done.finally(() => order.goods || keys.forEach((key) => orders.delete(key)));
+  const forget = () => keys.forEach((key) => orders.delete(key));
+  await order.done.finally(() => {
+    if (order.goods && keys.length > 1) setTimeout(forget, 10 * 60 * 1000).unref();
+    else forget();
+  });
 });
 till.onAfterSettle(async ({ result, transportContext: { request, responseBody, responseHeaders } }) => {
-  const keys = keysOf(request.paymentHeader);
-  if (keys.length < 2) return; // the order has no number
-  Object.assign(orders.get(keys[0]), {
+  Object.assign(orders.get(keysOf(request.paymentHeader)[0]), {
     goods: responseBody,
     headers: { ...responseHeaders, "Cache-Control": "private", "PAYMENT-RESPONSE": encodePaymentResponseHeader(result) },
   });
-  setTimeout(() => keys.forEach((key) => orders.delete(key)), 10 * 60 * 1000).unref();
 });
 function keysOf(payment) {
   const signed = decodePaymentSignatureHeader(payment);
