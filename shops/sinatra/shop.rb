@@ -1,6 +1,7 @@
 # This shop takes payments without an x402 package. It needs three headers and two questions to the bank.
 require "json"
 require "net/http"
+require "securerandom"
 require "sinatra"
 
 MENU = {
@@ -21,18 +22,16 @@ PRICE = {
   payTo: ENV.fetch("PAY_TO"),
   maxTimeoutSeconds: 300
 }
-EXTENSIONS = {
-  "payment-identifier": { # lets customers number their orders
-    info: {required: false},
-    schema: {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      type: "object",
-      properties: {
-        required: {type: "boolean"},
-        id: {type: "string", minLength: 16, maxLength: 128, pattern: "^[a-zA-Z0-9_-]+$"}
-      },
-      required: ["required"]
-    }
+ORDER_NUMBER = { # lets customers number their orders
+  info: {required: false},
+  schema: {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    type: "object",
+    properties: {
+      required: {type: "boolean"},
+      id: {type: "string", minLength: 16, maxLength: 128, pattern: "^[a-zA-Z0-9_-]+$"}
+    },
+    required: ["required"]
   }
 }
 
@@ -52,7 +51,10 @@ def sell(request, payment = nil)
 end
 
 def ask_for_money(request, error, headers = {})
-  notice = {x402Version: 2, error:, resource: {url: request.url}, accepts: [PRICE], extensions: EXTENSIONS}
+  # Every price notice has a new ticket on it. The customer's program sends it back together with the payment.
+  ticket = {info: {ticket: SecureRandom.uuid}, schema: {type: "object"}}
+  extensions = {"pickup-ticket": ticket, "payment-identifier": ORDER_NUMBER}
+  notice = {x402Version: 2, error:, resource: {url: request.url}, accepts: [PRICE], extensions:}
   [402, {"PAYMENT-REQUIRED" => pack(notice), **headers}, {error:}.to_json]
 end
 
@@ -89,12 +91,13 @@ rescue
   receipt.except(:errorReason).merge(success: true)
 end
 
-# One order, one payment, one answer. If the connection breaks, the customer comes back with the same
-# payment and gets what they paid for. If they start over with a new payment for the same order number,
-# they don't pay twice. After the sale, only numbered orders are remembered: everything else in a payment
-# becomes public on the blockchain.
+# One order, one payment, one answer. If the connection breaks, the customer comes back with the same payment,
+# or starts all over with a new payment for the same order number. Either way, they get what they paid for,
+# and don't pay twice.
+# The payment becomes public on the blockchain. Only a ticket or an order number tells its customer from a
+# stranger, so without one, the shop forgets the order after the sale.
 # This memory is for one Puma worker. If you have more, keep it in a database they share.
-Order = Data.define(:header, :url, :answer)
+Order = Data.define(:id, :url, :answer)
 ORDERS = {}
 LOCK = Mutex.new
 
@@ -102,13 +105,20 @@ def remember(request)
   header = request.env["HTTP_PAYMENT_SIGNATURE"].to_s
   begin
     signed = unpack(header)
-    signed => {payload: {signature:, authorization: {from: /\A0x\h{40}\z/ => from, nonce: /\A0x\h{64}\z/ => nonce} => authorization}}
-    keys = [(from + nonce).downcase] # this exists only once
+    signed => {payload: {signature:, authorization:}}
+    authorization => {from: /\A0x\h{40}\z/ => from, nonce: /\A0x\h{64}\z/ => nonce}
+    key = (from + nonce).downcase # this exists only once
     # If the bank read a payment in another way than we do, one payment could look like two. So it only gets
     # these parts of it, and they have to be written as usual.
     payment = {signature:, authorization: authorization.slice(:from, :to, :value, :validAfter, :validBefore, :nonce)}
-    if signed in {extensions: {"payment-identifier": {info: {id: /\A[\w-]{16,128}\z/ => id}}}}
-      keys << id
+    # An order is known by its number. If it has none, by the complete payment.
+    case signed
+    in {extensions: {"payment-identifier": {info: {id: /\A[\w-]{16,128}\z/ => secret}}}}
+      id = from.downcase + secret
+    in {extensions: {"pickup-ticket": {info: {ticket: secret}}}}
+      id = header
+    else
+      id, secret = header, nil
     end
   rescue
     return sell(request) # no payment yet, or one that nobody can read
@@ -116,14 +126,12 @@ def remember(request)
 
   # Looking for the keys and taking them is one step: nobody can take a key in between.
   order = LOCK.synchronize do
-    order = ORDERS.values_at(*keys).compact.first
-    unless order
-      order = Order.new(header, request.url, serve(request, payment, keys))
-      keys.each { |key| ORDERS[key] = order }
+    ORDERS[key] || ORDERS[id] || begin
+      answer = serve(request, payment, [key, id], secret)
+      ORDERS[key] = ORDERS[id] = Order.new(id, request.url, answer)
     end
-    order
   end
-  if order.header == header && order.url == request.url
+  if order.id == id && order.url == request.url
     order.answer.value # waits until the order is finished
   else
     [409, {}, {error: "this payment or order number is already in use"}.to_json]
@@ -131,12 +139,12 @@ def remember(request)
 end
 
 # Every order has its own thread: it goes on when the customer is gone, and others can wait for its answer.
-def serve(request, payment, keys)
+def serve(request, payment, keys, secret)
   Thread.new do
     Thread.current.report_on_exception = false # Sinatra already reports it
     answer = sell(request, payment)
   ensure
-    if answer&.first == 200 && keys.size > 1
+    if answer&.first == 200 && secret
       SOLD << [keys, Time.now + 10 * 60]
     else
       forget(keys) # before the answer goes out, so the customer can come right back
@@ -157,7 +165,7 @@ Thread.new do
 end
 
 # Lets web pages shop here.
-after "/buy" do # "before" would miss the queries that Sinatra can't read
+after do # "before" would miss the queries that Sinatra can't read
   headers "Access-Control-Allow-Origin" => "*",
     "Access-Control-Allow-Headers" => "*",
     "Access-Control-Expose-Headers" => "PAYMENT-REQUIRED, PAYMENT-RESPONSE"

@@ -21,8 +21,11 @@ const price = {
   payTo: PAY_TO,
   maxTimeoutSeconds: 300,
 };
-const extensions = {
-  "payment-identifier": { // lets customers number their orders
+const extensions = () => ({
+  // Every price notice has a new ticket on it. The customer's program sends it back together with the payment.
+  "pickup-ticket": { info: { ticket: crypto.randomUUID() }, schema: { type: "object" } },
+  "payment-identifier": {
+    // lets customers number their orders
     info: { required: false },
     schema: {
       $schema: "https://json-schema.org/draft/2020-12/schema",
@@ -34,14 +37,27 @@ const extensions = {
       required: ["required"],
     },
   },
-};
+});
 
 async function sell(request, payment) {
   const url = new URL(request.url);
-  const askForMoney = (error, headers) => Response.json({ error }, {
-    status: 402,
-    headers: { ...headers, "PAYMENT-REQUIRED": pack({ x402Version: 2, error, resource: { url: url.href }, accepts: [price], extensions }) },
-  });
+  const askForMoney = (error, headers) =>
+    Response.json(
+      { error },
+      {
+        status: 402,
+        headers: {
+          ...headers,
+          "PAYMENT-REQUIRED": pack({
+            x402Version: 2,
+            error,
+            resource: { url: url.href },
+            accepts: [price],
+            extensions: extensions(),
+          }),
+        },
+      },
+    );
   if (!payment) return askForMoney("this costs one cent");
   const { isValid, invalidReason } = await ask("verify", payment);
   if (!isValid) return askForMoney(invalidReason);
@@ -82,43 +98,55 @@ async function collect(payment) {
   let receipt = await ask("settle", payment).catch(() => null);
   if (!receipt || receipt.errorReason === "settlement_pending") {
     receipt = await ask("settle", payment);
-    if (receipt.errorReason === "invalid_exact_evm_nonce_already_used") receipt = { ...receipt, success: true, errorReason: undefined };
+    if (receipt.errorReason === "invalid_exact_evm_nonce_already_used")
+      receipt = { ...receipt, success: true, errorReason: undefined };
   }
   return receipt;
 }
 
-// One order, one payment, one answer. If the connection breaks, the customer comes back with the same
-// payment and gets what they paid for. If they start over with a new payment for the same order number,
-// they don't pay twice. After the sale, only numbered orders are remembered: everything else in a payment
-// becomes public on the blockchain.
+// One order, one payment, one answer. If the connection breaks, the customer comes back with the same payment,
+// or starts all over with a new payment for the same order number. Either way, they get what they paid for,
+// and don't pay twice.
+// The payment becomes public on the blockchain. Only a ticket or an order number tells its customer from a
+// stranger, so without one, the shop forgets the order after the sale.
 // This memory is for one process. If you have more, keep it in a database they share.
 const orders = new Map();
 async function remember(request) {
   const header = request.headers.get("PAYMENT-SIGNATURE");
-  let payment, keys;
+  let payment, key, id, secret;
   try {
-    const { payload: { signature, authorization }, extensions } = unpack(header);
+    const {
+      payload: { signature, authorization },
+      extensions,
+    } = unpack(header);
     const { from, to, value, validAfter, validBefore, nonce } = authorization;
-    keys = [(from + nonce).toLowerCase()]; // this exists only once
+    key = (from + nonce).toLowerCase(); // this exists only once
     // If the bank read a payment in another way than we do, one payment could look like two. So it only gets
     // these parts of it, and they have to be written as usual.
     payment = { signature, authorization: { from, to, value, validAfter, validBefore, nonce } };
-    if (!/^0x[0-9a-f]{40}0x[0-9a-f]{64}$/.test(keys[0])) throw new Error("unusual payment");
-    const { id } = extensions?.["payment-identifier"]?.info ?? {};
-    if (/^[\w-]{16,128}$/.test(id)) keys.push(id);
+    if (!/^0x[0-9a-f]{40}0x[0-9a-f]{64}$/.test(key)) throw new Error("unusual payment");
+    // An order is known by its number. If it has none, by the complete payment.
+    const number = extensions?.["payment-identifier"]?.info?.id;
+    const numbered = /^[\w-]{16,128}$/.test(number);
+    id = numbered ? from.toLowerCase() + number : header;
+    secret = numbered || extensions?.["pickup-ticket"]?.info?.ticket;
   } catch {
     return sell(request); // no payment yet, or one that nobody can read
   }
 
-  const first = keys.map((key) => orders.get(key)).find(Boolean);
-  if (first?.header === header && first.url === request.url) return (await first.answer).clone();
+  const first = orders.get(key) ?? orders.get(id);
+  if (first?.id === id && first.url === request.url) return (await first.answer).clone();
   if (first) return Response.json({ error: "this payment or order number is already in use" }, { status: 409 });
 
   const answer = sell(request, payment);
-  keys.forEach((key) => orders.set(key, { header, url: request.url, answer }));
-  const forget = () => keys.forEach((key) => orders.delete(key));
-  const sold = await answer.then(({ ok }) => ok, () => false);
-  if (sold && keys.length > 1) setTimeout(forget, 10 * 60 * 1000);
+  const order = { id, url: request.url, answer };
+  orders.set(key, order).set(id, order);
+  const forget = () => orders.delete(key) && orders.delete(id);
+  const sold = await answer.then(
+    ({ ok }) => ok,
+    () => false,
+  );
+  if (sold && secret) setTimeout(forget, 10 * 60 * 1000);
   else forget();
   return (await answer).clone();
 }
@@ -140,7 +168,7 @@ Bun.serve({
   port: PORT,
   idleTimeout: 60, // some payments take a while
   routes: {
-    "/menu": () => Response.json(Object.keys(menu)),
+    "/menu": openToWebPages(async () => Response.json(Object.keys(menu))),
     "/buy": {
       GET: openToWebPages(remember),
       HEAD: () => new Response(null, { status: 405 }), // otherwise HEAD pays, too, but gets no goods

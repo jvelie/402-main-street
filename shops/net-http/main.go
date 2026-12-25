@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -40,11 +41,14 @@ var menu = map[string]func() (string, error){
 func main() {
 	network := x402.Network(os.Getenv("NETWORK"))
 	bank := patientBank{x402http.NewHTTPFacilitatorClient(&x402http.FacilitatorConfig{URL: os.Getenv("FACILITATOR_URL")})}
-	till := x402.Newx402ResourceServer(x402.WithFacilitatorClient(bank)).Register(network, evm.NewExactEvmScheme())
+	till := x402.Newx402ResourceServer(x402.WithFacilitatorClient(bank)).
+		Register(network, evm.NewExactEvmScheme()).RegisterExtension(ticket{})
 	pay := nethttp.PaymentMiddleware(x402http.RoutesConfig{
 		"GET /buy": {
 			Accepts: x402http.PaymentOptions{{Scheme: "exact", Price: "$0.01", Network: network, PayTo: os.Getenv("PAY_TO")}},
-			Extensions: map[string]any{ // lets customers number their orders
+			Extensions: map[string]any{
+				ticket{}.Key(): nil,
+				// lets customers number their orders
 				paymentidentifier.PAYMENT_IDENTIFIER: paymentidentifier.DeclarePaymentIdentifierExtension(false),
 			},
 		},
@@ -88,49 +92,60 @@ func send(w http.ResponseWriter, status int, body any) {
 type patientBank struct{ x402.FacilitatorClient }
 
 func (b patientBank) Settle(ctx context.Context, payment, price []byte) (*x402.SettleResponse, error) {
+	ctx = context.WithoutCancel(ctx) // the package gives a whole order 30 seconds, but the money may move after that
 	receipt, err := b.FacilitatorClient.Settle(ctx, payment, price)
-	if no := new(x402.SettleError); err == nil || errors.As(err, &no) {
+	no := new(x402.SettleError)
+	if err == nil || errors.As(err, &no) {
 		return receipt, err // the bank did answer
 	}
 	receipt, err = b.FacilitatorClient.Settle(ctx, payment, price)
-	if err == nil && receipt.ErrorReason == "invalid_exact_evm_nonce_already_used" {
-		receipt.Success, receipt.ErrorReason = true, ""
+	if errors.As(err, &no) { // some banks say no with status 400
+		receipt = &x402.SettleResponse{ErrorReason: no.ErrorReason, Payer: no.Payer, Network: no.Network}
+	}
+	if receipt != nil && receipt.ErrorReason == "invalid_exact_evm_nonce_already_used" {
+		receipt.Success, receipt.ErrorReason, err = true, "", nil
 	}
 	return receipt, err
 }
 
+// Every price notice has a new ticket on it. The customer's program sends it back together with the payment.
+type ticket struct{}
+
+func (ticket) Key() string                 { return "pickup-ticket" }
+func (ticket) DynamicInfoFields() []string { return []string{"ticket"} }
+func (ticket) EnrichDeclaration(any, any) any {
+	return map[string]any{"info": map[string]string{"ticket": rand.Text()}, "schema": map[string]string{"type": "object"}}
+}
+
 // remember makes sure of one order, one payment, one answer. If the connection breaks, the customer
-// comes back with the same payment and gets what they paid for. If they start over with a new payment
-// for the same order number, they don't pay twice. After the sale, only numbered orders are remembered:
-// everything else in a payment becomes public on the blockchain.
+// comes back with the same payment, or starts all over with a new payment for the same order number.
+// Either way, they get what they paid for, and don't pay twice.
+// The payment becomes public on the blockchain. Only a ticket or an order number tells its customer from
+// a stranger, so without one, the shop forgets the order after the sale.
 // This memory is for one process. If you have more, keep it in a database they share.
 func remember(shop http.Handler) http.Handler {
 	var mu sync.Mutex
 	orders := map[string]*answer{}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		payment := r.Header.Get("PAYMENT-SIGNATURE")
-		keys := keysOf(payment)
-		if len(keys) == 0 { // no payment yet, or one that nobody can read
+		key, id, secret := read(payment)
+		if key == "" { // no payment yet, or one that nobody can read
 			r.Header.Del("PAYMENT-SIGNATURE")
 			shop.ServeHTTP(w, r)
 			return
 		}
 
-		var a *answer
 		mu.Lock()
-		for _, key := range keys {
-			if a == nil {
-				a = orders[key]
-			}
+		a := orders[key]
+		if a == nil {
+			a = orders[id]
 		}
 		if a == nil {
-			a = &answer{payment: payment, url: r.RequestURI, head: http.Header{}, status: http.StatusInternalServerError}
-			for _, key := range keys {
-				orders[key] = a
-			}
+			a = &answer{id: id, url: r.RequestURI, head: http.Header{}, status: http.StatusInternalServerError}
+			orders[key], orders[id] = a, a
 		}
 		mu.Unlock()
-		if a.payment != payment || a.url != r.RequestURI {
+		if a.id != id || a.url != r.RequestURI {
 			send(w, http.StatusConflict, map[string]string{"error": "this payment or order number is already in use"})
 			return
 		}
@@ -140,12 +155,11 @@ func remember(shop http.Handler) http.Handler {
 				forget := func() {
 					mu.Lock()
 					defer mu.Unlock()
-					for _, key := range keys {
-						delete(orders, key)
-					}
+					delete(orders, key)
+					delete(orders, id)
 				}
 				sold := a.status == http.StatusOK && a.head.Get("PAYMENT-RESPONSE") != ""
-				if sold && len(keys) > 1 {
+				if sold && secret != "" {
 					time.AfterFunc(10*time.Minute, forget)
 				} else {
 					forget()
@@ -161,11 +175,11 @@ func remember(shop http.Handler) http.Handler {
 
 // answer keeps what the shop says to an order.
 type answer struct {
-	payment, url string
-	once         sync.Once
-	head         http.Header
-	status       int
-	body         bytes.Buffer
+	id, url string
+	once    sync.Once
+	head    http.Header
+	status  int
+	body    bytes.Buffer
 }
 
 func (a *answer) Header() http.Header         { return a.head }
@@ -174,17 +188,18 @@ func (a *answer) Write(b []byte) (int, error) { return a.body.Write(b) }
 
 var usual = regexp.MustCompile(`^0x[0-9a-f]{40}0x[0-9a-f]{64}$`)
 
-func keysOf(payment string) []string {
+func read(payment string) (key, id, secret string) {
 	raw, err := base64.StdEncoding.DecodeString(payment)
 	if err != nil {
-		return nil
+		return "", "", ""
 	}
 	signed, err := types.ToPaymentPayload(raw)
 	if err != nil {
-		return nil
+		return "", "", ""
 	}
 	paid, _ := signed.Payload["authorization"].(map[string]any)
-	key := strings.ToLower(fmt.Sprintf("%v%v", paid["from"], paid["nonce"])) // this exists only once
+	from := strings.ToLower(fmt.Sprint(paid["from"]))
+	key = from + strings.ToLower(fmt.Sprint(paid["nonce"])) // this exists only once
 	// A bank could read an unusual payment in another way than we do, and then one payment would look like two.
 	names := map[string]bool{}
 	for _, part := range []map[string]any{signed.Payload, paid} {
@@ -194,12 +209,16 @@ func keysOf(payment string) []string {
 	}
 	twice := len(names) < len(signed.Payload)+len(paid) // such as "nonce" and "Nonce"
 	if twice || signed.Payload["permit2Authorization"] != nil || !usual.MatchString(key) {
-		return nil
+		return "", "", ""
 	}
+	// An order is known by its number. If it has none, by the complete payment.
 	if number, err := paymentidentifier.ExtractPaymentIdentifier(*signed, true); err == nil && number != "" {
-		return []string{key, number}
+		return key, from + number, number
 	}
-	return []string{key}
+	offer, _ := signed.Extensions[ticket{}.Key()].(map[string]any)
+	info, _ := offer["info"].(map[string]any)
+	secret, _ = info["ticket"].(string)
+	return key, payment, secret
 }
 
 func openToWebPages(shop http.Handler) http.Handler {

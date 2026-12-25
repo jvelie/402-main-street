@@ -3,6 +3,7 @@
 // File-based apps are made ready for native AOT, which can't turn anonymous types into JSON.
 #:property PublishAot=false
 
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -31,28 +32,33 @@ var price = new
     payTo = builder.Configuration["PAY_TO"],
     maxTimeoutSeconds = 300,
 };
-// The payment identifier lets customers number their orders.
-var extensions = JsonNode.Parse("""
+// Lets customers number their orders.
+var orderNumber = JsonNode.Parse("""
     {
-      "payment-identifier": {
-        "info": { "required": false },
-        "schema": {
-          "$schema": "https://json-schema.org/draft/2020-12/schema",
-          "type": "object",
-          "properties": {
-            "required": { "type": "boolean" },
-            "id": { "type": "string", "minLength": 16, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" }
-          },
-          "required": ["required"]
-        }
+      "info": { "required": false },
+      "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "required": { "type": "boolean" },
+          "id": { "type": "string", "minLength": 16, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" }
+        },
+        "required": ["required"]
       }
     }
-    """);
+    """)!;
 
 async Task<Answer> Sell(string url, string item, Payment? payment = null)
 {
     Answer AskForMoney(string? error, params (string, string)[] headers)
     {
+        // Every price notice has a new ticket on it. The customer's program sends it back together with the payment.
+        var ticket = RandomNumberGenerator.GetHexString(32);
+        var extensions = new Dictionary<string, object>
+        {
+            ["pickup-ticket"] = new { info = new { ticket }, schema = new { type = "object" } },
+            ["payment-identifier"] = orderNumber,
+        };
         var notice = new { x402Version = 2, error, resource = new { url }, accepts = new[] { price }, extensions };
         return new Answer(402, new { error }, [.. headers, ("PAYMENT-REQUIRED", Pack(notice))]);
     }
@@ -107,10 +113,11 @@ async Task<JsonObject> Collect(Payment payment)
     return second;
 }
 
-// One order, one payment, one answer. If the connection breaks, the customer comes back with the same
-// payment and gets what they paid for. If they start over with a new payment for the same order number,
-// they don't pay twice. After the sale, only numbered orders are remembered: everything else in a payment
-// becomes public on the blockchain.
+// One order, one payment, one answer. If the connection breaks, the customer comes back with the same payment,
+// or starts all over with a new payment for the same order number. Either way, they get what they paid for,
+// and don't pay twice.
+// The payment becomes public on the blockchain. Only a ticket or an order number tells its customer from a
+// stranger, so without one, the shop forgets the order after the sale.
 // This memory is for one process. If you have more, keep it in a database they share.
 var orders = new Dictionary<string, Order>();
 async Task<Answer> Remember(HttpRequest request, string item = "")
@@ -118,30 +125,34 @@ async Task<Answer> Remember(HttpRequest request, string item = "")
     var header = request.Headers["PAYMENT-SIGNATURE"].ToString();
     var url = request.GetEncodedUrl();
     Payment payment;
-    List<string> keys;
+    string key, id;
+    string? secret;
     try
     {
         var signed = JsonNode.Parse(Convert.FromBase64String(header))!;
         // If the bank read a payment in another way than we do, one payment could look like two. So it only gets
         // the parts that a Payment has here, and they have to be written as usual.
         payment = signed["payload"].Deserialize<Payment>(JsonSerializerOptions.Web)!;
-        keys = [(payment.Authorization.From + payment.Authorization.Nonce).ToLowerInvariant()]; // this exists only once
-        if (!Regex.IsMatch(keys[0], @"^0x[0-9a-f]{40}0x[0-9a-f]{64}\z")) throw new FormatException("unusual payment");
-        var info = ((signed["extensions"] as JsonObject)?["payment-identifier"] as JsonObject)?["info"] as JsonObject;
-        if (info?["id"] is JsonValue id && id.TryGetValue(out string? number) && Regex.IsMatch(number, @"^[A-Za-z0-9_-]{16,128}\z"))
-            keys.Add(number); // anything else counts as no number
+        var from = payment.Authorization.From.ToLowerInvariant();
+        key = from + payment.Authorization.Nonce.ToLowerInvariant(); // this exists only once
+        if (!Regex.IsMatch(key, @"^0x[0-9a-f]{40}0x[0-9a-f]{64}\z")) throw new FormatException("unusual payment");
+        // An order is known by its number. If it has none, by the complete payment.
+        var number = Info(signed, "payment-identifier", "id");
+        var numbered = Regex.IsMatch(number ?? "", @"^[A-Za-z0-9_-]{16,128}\z");
+        id = numbered ? from + number : header;
+        secret = numbered ? number : Info(signed, "pickup-ticket", "ticket");
     }
     catch (Exception)
     {
         return await Sell(url, item); // no payment yet, or one that nobody can read
     }
 
-    var order = new Order(header, url, new Lazy<Task<Answer>>(SellOnce)); // doesn't start before the keys are taken
+    var order = new Order(id, url, new Lazy<Task<Answer>>(SellOnce)); // doesn't start before the keys are taken
     lock (orders)
     {
-        var first = keys.Where(orders.ContainsKey).Select(key => orders[key]).FirstOrDefault();
-        if (first is null) keys.ForEach(key => orders[key] = order);
-        else if (first.Header == header && first.Url == url) order = first;
+        var first = orders.GetValueOrDefault(key) ?? orders.GetValueOrDefault(id);
+        if (first is null) orders[key] = orders[id] = order;
+        else if (first.Id == id && first.Url == url) order = first;
         else return new Answer(409, new { error = "this payment or order number is already in use" });
     }
     return await order.Answer.Value;
@@ -158,21 +169,33 @@ async Task<Answer> Remember(HttpRequest request, string item = "")
         }
         finally
         {
-            if (sold && keys.Count > 1) _ = Task.Delay(TimeSpan.FromMinutes(10)).ContinueWith(_ => Forget());
+            if (sold && secret is not null) _ = Task.Delay(TimeSpan.FromMinutes(10)).ContinueWith(_ => Forget());
             else Forget(); // before the answer goes out, so the customer can come right back
         }
     }
     void Forget()
     {
-        lock (orders) keys.ForEach(key => orders.Remove(key));
+        lock (orders)
+        {
+            orders.Remove(key);
+            orders.Remove(id);
+        }
     }
+}
+
+// Finds a text in the extensions of a payment, if there is one. Customers can send anything there.
+static string? Info(JsonNode signed, string extension, string name)
+{
+    var info = ((signed["extensions"] as JsonObject)?[extension] as JsonObject)?["info"] as JsonObject;
+    return info?[name] is JsonValue value && value.TryGetValue(out string? text) ? text : null;
 }
 
 builder.Services.AddCors();
 var app = builder.Build();
-app.UseExceptionHandler(errorApp => errorApp.Run(context => context.Response.WriteAsJsonAsync(new { error = "something broke" })));
-// Lets web pages shop here.
-app.UseCors(policy => policy.AllowAnyOrigin().AllowAnyHeader().WithExposedHeaders("PAYMENT-REQUIRED", "PAYMENT-RESPONSE"));
+app.UseExceptionHandler(errors =>
+    errors.Run(context => context.Response.WriteAsJsonAsync(new { error = "something broke" })));
+app.UseCors(webPages => // lets them shop here
+    webPages.AllowAnyOrigin().AllowAnyHeader().WithExposedHeaders("PAYMENT-REQUIRED", "PAYMENT-RESPONSE"));
 app.MapGet("/menu", () => menu.Keys);
 app.MapGet("/buy", Remember);
 app.Run($"http://127.0.0.1:{builder.Configuration.GetValue<int>("PORT")}");
@@ -181,7 +204,7 @@ record Payment(string Signature, Authorization Authorization);
 record Authorization(string From, string To, string Value, string ValidAfter, string ValidBefore, string Nonce);
 
 // Everybody who sends the same order waits for the same answer.
-record Order(string Header, string Url, Lazy<Task<Answer>> Answer);
+record Order(string Id, string Url, Lazy<Task<Answer>> Answer);
 
 // Like Results.Json, but with headers.
 record Answer(int Status, object Body, params (string Name, string Value)[] Headers) : IResult

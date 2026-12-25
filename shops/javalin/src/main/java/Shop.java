@@ -14,6 +14,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.FutureTask;
@@ -50,19 +51,17 @@ public class Shop {
             .put("maxTimeoutSeconds", 300);
 
     // Lets customers number their orders.
-    private static final JsonNode EXTENSIONS = JSON.readTree("""
+    private static final JsonNode ORDER_NUMBER = JSON.readTree("""
         {
-          "payment-identifier": {
-            "info": { "required": false },
-            "schema": {
-              "$schema": "https://json-schema.org/draft/2020-12/schema",
-              "type": "object",
-              "properties": {
-                "required": { "type": "boolean" },
-                "id": { "type": "string", "minLength": 16, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" }
-              },
-              "required": ["required"]
-            }
+          "info": { "required": false },
+          "schema": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "properties": {
+              "required": { "type": "boolean" },
+              "id": { "type": "string", "minLength": 16, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" }
+            },
+            "required": ["required"]
           }
         }
         """);
@@ -91,12 +90,15 @@ public class Shop {
     }
 
     private static Answer askForMoney(Context ctx, String error, Map<String, String> headers) {
+        // Every price notice has a new ticket on it. The customer's program sends it back together with the payment.
+        var ticket = Map.of("info", Map.of("ticket", UUID.randomUUID()), "schema", Map.of("type", "object"));
+        var extensions = Map.of("pickup-ticket", ticket, "payment-identifier", ORDER_NUMBER);
         ObjectNode notice = JSON.createObjectNode()
                 .put("x402Version", 2)
                 .put("error", error)
                 .set("resource", JSON.createObjectNode().put("url", ctx.fullUrl()))
                 .set("accepts", JSON.createArrayNode().add(PRICE))
-                .set("extensions", EXTENSIONS);
+                .set("extensions", JSON.valueToTree(extensions));
         var all = new HashMap<>(headers);
         all.put("PAYMENT-REQUIRED", pack(notice));
         return new Answer(402, all, Map.of("error", error));
@@ -151,23 +153,38 @@ public class Shop {
         return receipt;
     }
 
-    // One order, one payment, one answer. If the connection breaks, the customer comes back with the same
-    // payment and gets what they paid for. If they start over with a new payment for the same order number,
-    // they don't pay twice. After the sale, only numbered orders are remembered: everything else in a payment
-    // becomes public on the blockchain.
+    // One order, one payment, one answer. If the connection breaks, the customer comes back with the same payment,
+    // or starts all over with a new payment for the same order number. Either way, they get what they paid for,
+    // and don't pay twice.
+    // The payment becomes public on the blockchain. Only a ticket or an order number tells its customer from a
+    // stranger, so without one, the shop forgets the order after the sale.
     // This memory is for one process. If you have more, keep it in a database they share.
     private static final Map<String, Order> orders = Collections.synchronizedMap(new HashMap<>());
 
-    private record Order(String header, String url, FutureTask<Answer> answer) {}
+    private record Order(String id, String url, FutureTask<Answer> answer) {}
 
     private static Answer remember(Context ctx) throws Exception {
         String header = Objects.requireNonNullElse(ctx.header("PAYMENT-SIGNATURE"), "");
         String url = ctx.fullUrl();
         ObjectNode payment;
-        List<String> keys;
+        String key;
+        String id;
+        boolean secret;
         try {
             JsonNode signed = unpack(header);
-            keys = keysOf(signed);
+            String from = signed.at("/payload/authorization/from").stringValue().toLowerCase();
+            String nonce =
+                    signed.at("/payload/authorization/nonce").stringValue().toLowerCase();
+            key = from + nonce; // this exists only once
+            if (!key.matches("0x[0-9a-f]{40}0x[0-9a-f]{64}")) {
+                throw new IllegalArgumentException("unusual payment");
+            }
+            // An order is known by its number. If it has none, by the complete payment.
+            String number = signed.at("/extensions/payment-identifier/info/id").stringValue("");
+            boolean numbered = number.matches("[\\w-]{16,128}");
+            id = numbered ? from + number : header;
+            secret = numbered
+                    || signed.at("/extensions/pickup-ticket/info/ticket").isString();
             // If the bank read a payment in another way than we do, one payment could look like two. So it only gets
             // these parts of it, and they have to be written as usual.
             payment = signed.path("payload").asObject().retain("signature", "authorization");
@@ -178,36 +195,25 @@ public class Shop {
             return askForMoney(ctx, "this costs one cent", Map.of()); // no payment yet, or one that nobody can read
         }
 
-        Order order = new Order(header, url, new FutureTask<>(() -> sellThenForget(ctx, payment, keys)));
-        Order first = order;
+        List<String> keys = List.of(key, id);
+        Order order = new Order(id, url, new FutureTask<>(() -> sellThenForget(ctx, payment, keys, secret)));
+        Order first;
         synchronized (orders) { // looking and taking is one step, so nobody gets in between
-            for (String key : keys) {
-                first = orders.getOrDefault(key, first);
-            }
+            first = orders.getOrDefault(key, orders.getOrDefault(id, order));
             if (first == order) {
-                keys.forEach(key -> orders.put(key, order));
+                keys.forEach(name -> orders.put(name, order));
             }
         }
         if (first == order) {
             order.answer().run(); // goes on if the connection breaks
-        } else if (!first.header().equals(header) || !first.url().equals(url)) {
+        } else if (!first.id().equals(id) || !first.url().equals(url)) {
             return new Answer(409, Map.of(), Map.of("error", "this payment or order number is already in use"));
         }
         return first.answer().get(); // the same order again waits here, and gets the same answer
     }
 
-    private static List<String> keysOf(JsonNode signed) {
-        String from = signed.at("/payload/authorization/from").stringValue();
-        String nonce = signed.at("/payload/authorization/nonce").stringValue();
-        String key = (from + nonce).toLowerCase(); // this exists only once
-        if (!key.matches("0x[0-9a-f]{40}0x[0-9a-f]{64}")) {
-            throw new IllegalArgumentException("unusual payment");
-        }
-        String number = signed.at("/extensions/payment-identifier/info/id").stringValue("");
-        return number.matches("[\\w-]{16,128}") ? List.of(key, number) : List.of(key);
-    }
-
-    private static Answer sellThenForget(Context ctx, JsonNode payment, List<String> keys) throws Exception {
+    private static Answer sellThenForget(Context ctx, JsonNode payment, List<String> keys, boolean secret)
+            throws Exception {
         Runnable forget = () -> orders.keySet().removeAll(keys);
         boolean sold = false;
         try {
@@ -215,7 +221,7 @@ public class Shop {
             sold = answer.status() == 200;
             return answer;
         } finally {
-            if (sold && keys.size() > 1) {
+            if (sold && secret) {
                 CompletableFuture.delayedExecutor(10, TimeUnit.MINUTES).execute(forget);
             } else {
                 forget.run(); // before the answer goes out, so the customer can come right back
@@ -237,7 +243,7 @@ public class Shop {
             config.jsonMapper(new JavalinJackson3());
             config.concurrency.useVirtualThreads = true; // an order that waits doesn't hold up the others
             config.routes.get("/menu", ctx -> ctx.json(MENU.keySet()));
-            config.routes.before("/buy", Shop::openToWebPages);
+            config.routes.before(Shop::openToWebPages);
             config.routes.options("/buy", ctx -> ctx.status(204));
             config.routes.get("/buy", ctx -> {
                 Answer answer = remember(ctx);

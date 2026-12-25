@@ -22,18 +22,16 @@ define('PRICE', [
     'payTo' => getenv('PAY_TO'),
     'maxTimeoutSeconds' => 300,
 ]);
-const EXTENSIONS = [
-    'payment-identifier' => [ // lets customers number their orders
-        'info' => ['required' => false],
-        'schema' => [
-            '$schema' => 'https://json-schema.org/draft/2020-12/schema',
-            'type' => 'object',
-            'properties' => [
-                'required' => ['type' => 'boolean'],
-                'id' => ['type' => 'string', 'minLength' => 16, 'maxLength' => 128, 'pattern' => '^[a-zA-Z0-9_-]+$'],
-            ],
-            'required' => ['required'],
+const ORDER_NUMBER = [ // lets customers number their orders
+    'info' => ['required' => false],
+    'schema' => [
+        '$schema' => 'https://json-schema.org/draft/2020-12/schema',
+        'type' => 'object',
+        'properties' => [
+            'required' => ['type' => 'boolean'],
+            'id' => ['type' => 'string', 'minLength' => 16, 'maxLength' => 128, 'pattern' => '^[a-zA-Z0-9_-]+$'],
         ],
+        'required' => ['required'],
     ],
 ];
 
@@ -60,12 +58,14 @@ function sell(array $payment): array
 function askForMoney(?string $error, array $headers = []): array
 {
     $scheme = empty($_SERVER['HTTPS']) ? 'http' : 'https';
+    // Every price notice has a new ticket on it. The customer's program sends it back together with the payment.
+    $ticket = ['info' => ['ticket' => bin2hex(random_bytes(16))], 'schema' => ['type' => 'object']];
     $headers['PAYMENT-REQUIRED'] = base64_encode(json_encode([
         'x402Version' => 2,
         'error' => $error,
         'resource' => ['url' => "$scheme://$_SERVER[HTTP_HOST]$_SERVER[REQUEST_URI]"],
         'accepts' => [PRICE],
-        'extensions' => EXTENSIONS,
+        'extensions' => ['pickup-ticket' => $ticket, 'payment-identifier' => ORDER_NUMBER],
     ]));
     return [402, $headers, ['error' => $error]];
 }
@@ -110,10 +110,11 @@ function collect(array $payment): object
     return $receipt;
 }
 
-// One order, one payment, one answer. If the connection breaks, the customer comes back with the same
-// payment and gets what they paid for. If they start over with a new payment for the same order number,
-// they don't pay twice. After the sale, only numbered orders are remembered: everything else in a payment
-// becomes public on the blockchain.
+// One order, one payment, one answer. If the connection breaks, the customer comes back with the same payment,
+// or starts all over with a new payment for the same order number. Either way, they get what they paid for,
+// and don't pay twice.
+// The payment becomes public on the blockchain. Only a ticket or an order number tells its customer from a
+// stranger, so without one, the shop forgets the order after the sale.
 function remember(): array
 {
     $header = $_SERVER['HTTP_PAYMENT_SIGNATURE'] ?? '';
@@ -131,16 +132,18 @@ function remember(): array
     }
     $id = $signed->extensions->{'payment-identifier'}->info->id ?? null;
     $number = is_string($id) && preg_match('/^[\w-]{16,128}$/D', $id) ? $id : null;
-    $keys = [$key, $number];
-    $request = "$_SERVER[REQUEST_URI] $header";
+    $secret = $number ?? $signed->extensions->{'pickup-ticket'}->info->ticket ?? null;
+    // An order is known by its number. If it has none, by the complete payment.
+    $keys = [$key, $number ? strtolower($from) . $number : $header];
+    $request = "$_SERVER[REQUEST_URI] $keys[1]";
 
     query("DELETE FROM orders WHERE until <= datetime('now')");
     // This takes both keys in one step, or neither if somebody has one of them already. If a process gets killed during
     // an order, its keys are free again after ten minutes. Until then, its customer waits and keeps a process busy.
-    $mine = query("INSERT INTO orders (payment, number, request, until) VALUES (?, ?, ?, datetime('now', '+10 minutes'))
+    $mine = query("INSERT INTO orders (payment, name, request, until) VALUES (?, ?, ?, datetime('now', '+10 minutes'))
         ON CONFLICT DO NOTHING RETURNING id", [...$keys, $request]);
     if (!$mine) {
-        $first = query('SELECT id, request, answer FROM orders WHERE payment = ? OR number = ?', $keys);
+        $first = query('SELECT id, request, answer FROM orders WHERE payment = ? OR name = ?', $keys);
         if ($first && $first->request !== $request) {
             return [409, [], ['error' => 'this payment or order number is already in use']];
         }
@@ -160,9 +163,9 @@ function remember(): array
         $mine->answer = [500, [], ['error' => 'something broke']];
     }
     // Without its keys, an order is forgotten. Only those who are waiting for it already know its id.
-    $keep = $mine->answer[0] === 200 && $number ? $keys : [null, null];
+    $keep = $mine->answer[0] === 200 && $secret ? $keys : [null, null];
     try {
-        query("UPDATE orders SET payment = ?, number = ?, answer = ?, until = datetime('now', '+10 minutes')
+        query("UPDATE orders SET payment = ?, name = ?, answer = ?, until = datetime('now', '+10 minutes')
             WHERE id = ?", [...$keep, json_encode($mine->answer), $mine->id]);
     } catch (PDOException $error) {
         error_log((string) $error); // whoever has paid gets the goods, even if the disk is full
@@ -181,7 +184,7 @@ function query(string $sql, array $values = []): ?object
         umask($rights);
         $database->exec('PRAGMA synchronous = OFF'); // faster, but a power cut can break the file: then delete it
         $database->exec('CREATE TABLE IF NOT EXISTS orders (
-            id INTEGER PRIMARY KEY AUTOINCREMENT, payment TEXT UNIQUE, number TEXT UNIQUE,
+            id INTEGER PRIMARY KEY AUTOINCREMENT, payment TEXT UNIQUE, name TEXT UNIQUE,
             request TEXT, answer TEXT, until TEXT
         )');
     }

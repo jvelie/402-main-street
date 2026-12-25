@@ -31,18 +31,16 @@ defmodule Shop do
   end
 
   # lets customers number their orders
-  @extensions %{
-    "payment-identifier" => %{
-      info: %{required: false},
-      schema: %{
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        type: "object",
-        properties: %{
-          required: %{type: "boolean"},
-          id: %{type: "string", minLength: 16, maxLength: 128, pattern: "^[a-zA-Z0-9_-]+$"}
-        },
-        required: ["required"]
-      }
+  @order_number %{
+    info: %{required: false},
+    schema: %{
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      type: "object",
+      properties: %{
+        required: %{type: "boolean"},
+        id: %{type: "string", minLength: 16, maxLength: 128, pattern: "^[a-zA-Z0-9_-]+$"}
+      },
+      required: ["required"]
     }
   }
 
@@ -69,12 +67,18 @@ defmodule Shop do
   end
 
   def ask_for_money(error, url, headers \\ []) do
+    # Every price notice has a new ticket on it. The customer's program sends it back together with the payment.
+    ticket = Base.encode16(:crypto.strong_rand_bytes(16))
+
     notice = %{
       x402Version: 2,
       error: error,
       resource: %{url: url},
       accepts: [price()],
-      extensions: @extensions
+      extensions: %{
+        "pickup-ticket" => %{info: %{ticket: ticket}, schema: %{type: "object"}},
+        "payment-identifier" => @order_number
+      }
     }
 
     {402, [{"payment-required", pack(notice)} | headers], %{error: error}}
@@ -121,10 +125,11 @@ defmodule Shop do
   end
 end
 
-# One order, one payment, one answer. If the connection breaks, the customer comes back with the same
-# payment and gets what they paid for. If they start over with a new payment for the same order number,
-# they don't pay twice. After the sale, only numbered orders are remembered: everything else in a payment
-# becomes public on the blockchain.
+# One order, one payment, one answer. If the connection breaks, the customer comes back with the same payment,
+# or starts all over with a new payment for the same order number. Either way, they get what they paid for,
+# and don't pay twice.
+# The payment becomes public on the blockchain. Only a ticket or an order number tells its customer from a
+# stranger, so without one, the shop forgets the order after the sale.
 # This memory is for one server. If you have more, keep it in a database they share.
 defmodule Orders do
   use GenServer
@@ -152,8 +157,14 @@ defmodule Orders do
          parts = Map.take(authorization, ~w(from to value validAfter validBefore nonce)),
          payment = %{signature: signature, authorization: parts},
          true <- paid =~ ~r/\A0x[0-9a-f]{40}0x[0-9a-f]{64}\z/ do
+      # An order is known by its number. If it has none, by the complete payment.
+      number = number(signed)
+      id = if number, do: String.downcase(from) <> number, else: header
+      secret = number || ticket(signed)
+      order = %{keys: [paid, id], request: {id, url}, secret: secret, waiting: [], answer: nil}
+
       sell = fn -> Shop.sell(payment, item, url) end
-      GenServer.call(__MODULE__, {[paid | number(signed)], {header, url}, sell}, :infinity)
+      GenServer.call(__MODULE__, {order, sell}, :infinity)
     else
       # no payment yet, or one that nobody can read
       _ -> Shop.ask_for_money("this costs one cent", url)
@@ -162,10 +173,15 @@ defmodule Orders do
 
   defp number(%{"extensions" => %{"payment-identifier" => %{"info" => %{"id" => id}}}})
        when is_binary(id) do
-    if id =~ ~r/\A[\w-]{16,128}\z/, do: [id], else: []
+    if id =~ ~r/\A[\w-]{16,128}\z/, do: id
   end
 
-  defp number(_), do: []
+  defp number(_), do: nil
+
+  defp ticket(%{"extensions" => %{"pickup-ticket" => %{"info" => %{"ticket" => ticket}}}}),
+    do: ticket
+
+  defp ticket(_), do: nil
 
   @impl true
   def init(orders), do: {:ok, orders}
@@ -173,20 +189,20 @@ defmodule Orders do
   # The memory is one process and looks at one message at a time. So nobody can take a key in between, and
   # nobody comes back before their order is forgotten.
   @impl true
-  def handle_call({keys, request, sell}, customer, orders) do
-    order = Enum.find_value(keys, &orders[&1]) || open(keys, request, sell)
+  def handle_call({new, sell}, customer, orders) do
+    order = Enum.find_value(new.keys, &orders[&1]) || open(new, sell)
 
     cond do
-      order.request != request -> {:reply, @in_use, orders}
+      order.request != new.request -> {:reply, @in_use, orders}
       order.answer -> {:reply, order.answer, orders}
       true -> {:noreply, put(orders, %{order | waiting: [customer | order.waiting]})}
     end
   end
 
   # The sale is a process of its own: it goes on if the customer is gone.
-  defp open(keys, request, sell) do
+  defp open(order, sell) do
     sale = Task.Supervisor.async_nolink(Sales, sell)
-    %{keys: [sale.ref | keys], request: request, waiting: [], answer: nil}
+    %{order | keys: [sale.ref | order.keys]}
   end
 
   @impl true
@@ -198,16 +214,14 @@ defmodule Orders do
     finish(orders, orders[ref], answer)
   end
 
-  defp finish(orders, %{keys: keys} = order, answer) do
+  defp finish(orders, order, {status, _, _} = answer) do
     Enum.each(order.waiting, &GenServer.reply(&1, answer))
 
-    case {answer, keys} do
-      {{200, _, _}, [_sale, _paid, _number]} ->
-        Process.send_after(self(), {:forget, keys}, :timer.minutes(10))
-        {:noreply, put(orders, %{order | answer: answer})}
-
-      _ ->
-        {:noreply, Map.drop(orders, keys)}
+    if status == 200 && order.secret do
+      Process.send_after(self(), {:forget, order.keys}, :timer.minutes(10))
+      {:noreply, put(orders, %{order | answer: answer})}
+    else
+      {:noreply, Map.drop(orders, order.keys)}
     end
   end
 

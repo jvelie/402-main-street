@@ -11,6 +11,7 @@ use base64::prelude::{BASE64_STANDARD, Engine};
 use reqwest::Client;
 use serde_json::{Value, json};
 use tokio::{net::TcpListener, sync::SetOnce, time::sleep};
+use uuid::Uuid;
 
 const MENU: [&str; 3] = ["joke", "poem", "song"];
 
@@ -32,7 +33,8 @@ fn price() -> Value {
         "network": env::var("NETWORK").expect("NETWORK"),
         "amount": "10000", // one cent: USDC has six decimals
         "asset": "0x036CbD53842c5426634e7929541eC2318f3dCF7e", // USDC on Base Sepolia
-        "extra": { "name": "USDC", "version": "2" }, // the customer signs these, too (on Base, USDC is called "USD Coin")
+        // The customer signs these, too. (On Base, USDC is called "USD Coin".)
+        "extra": { "name": "USDC", "version": "2" },
         "payTo": env::var("PAY_TO").expect("PAY_TO"),
         "maxTimeoutSeconds": 300,
     })
@@ -40,6 +42,12 @@ fn price() -> Value {
 
 fn extensions() -> Value {
     json!({
+        // Every price notice has a new ticket on it. The customer's program sends it back together
+        // with the payment.
+        "pickup-ticket": {
+            "info": { "ticket": Uuid::new_v4().to_string() },
+            "schema": { "type": "object" },
+        },
         "payment-identifier": { // lets customers number their orders
             "info": { "required": false },
             "schema": {
@@ -151,13 +159,14 @@ fn pack(data: &Value) -> HeaderValue {
     text.parse().expect("base64 fits in a header")
 }
 
-/// Gives the header as it came, the payment in it, and the keys of the order.
-fn unpack(headers: &HeaderMap) -> Option<(HeaderValue, Value, Vec<String>)> {
+/// Gives the payment in the header, the keys of the order, and whether the customer sent a ticket or
+/// an order number.
+fn unpack(headers: &HeaderMap) -> Option<(Value, [String; 2], bool)> {
     let header = headers.get("PAYMENT-SIGNATURE")?;
     let signed: Value = serde_json::from_slice(&BASE64_STANDARD.decode(header).ok()?).ok()?;
     let part = |name| signed["payload"]["authorization"][name].as_str();
     let (from, nonce) = (part("from")?, part("nonce")?);
-    let mut keys = vec![format!("{from}{nonce}").to_lowercase()]; // this exists only once
+    let key = format!("{from}{nonce}").to_lowercase(); // this exists only once
 
     // If the bank read a payment in another way than we do, one payment could look like two. So it
     // only gets these parts of it, and they have to be written as usual.
@@ -176,14 +185,18 @@ fn unpack(headers: &HeaderMap) -> Option<(HeaderValue, Value, Vec<String>)> {
         return None;
     }
 
+    // An order is known by its number. If it has none, by the complete payment.
     let allowed = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
-    if let Some(number) = signed["extensions"]["payment-identifier"]["info"]["id"].as_str()
-        && (16..=128).contains(&number.len())
-        && number.chars().all(allowed)
-    {
-        keys.push(number.to_owned());
-    }
-    Some((header.clone(), payment, keys))
+    let number = signed["extensions"]["payment-identifier"]["info"]["id"]
+        .as_str()
+        .filter(|id| (16..=128).contains(&id.len()) && id.chars().all(allowed));
+    let id = match number {
+        Some(number) => format!("{}{number}", from.to_lowercase()),
+        None => header.to_str().ok()?.to_owned(),
+    };
+    let ticket = &signed["extensions"]["pickup-ticket"]["info"]["ticket"];
+    let secret = number.is_some() || ticket.is_string();
+    Some((payment, [key, id], secret))
 }
 
 fn is_hex(text: &str, digits: usize) -> bool {
@@ -193,16 +206,18 @@ fn is_hex(text: &str, digits: usize) -> bool {
 }
 
 struct Order {
-    header: HeaderValue,
+    keys: [String; 2],
     url: String,
     item: String,
+    secret: bool,
     answer: SetOnce<Answer>, // everybody who comes with this order waits for it
 }
 
 /// One order, one payment, one answer. If the connection breaks, the customer comes back with the
-/// same payment and gets what they paid for. If they start over with a new payment for the same
-/// order number, they don't pay twice. After the sale, only numbered orders are remembered:
-/// everything else in a payment becomes public on the blockchain.
+/// same payment, or starts all over with a new payment for the same order number. Either way, they
+/// get what they paid for, and don't pay twice.
+/// The payment becomes public on the blockchain. Only a ticket or an order number tells its
+/// customer from a stranger, so without one, the shop forgets the order after the sale.
 /// This memory is for one process. If you have more, keep it in a database they share.
 async fn remember(
     State(shop): State<Arc<Shop>>,
@@ -212,7 +227,7 @@ async fn remember(
 ) -> Answer {
     let host = headers.get("Host").and_then(|host| host.to_str().ok());
     let url = format!("http://{}{uri}", host.unwrap_or_default()); // use https:// behind a TLS proxy
-    let Some((header, payment, keys)) = unpack(&headers) else {
+    let Some((payment, keys, secret)) = unpack(&headers) else {
         // no payment yet, or one that nobody can read
         return shop.ask_for_money(&url, &json!("this costs one cent"));
     };
@@ -221,20 +236,21 @@ async fn remember(
         // Looking for the keys and taking them is one step, so two customers can't both be first.
         let mut orders = shop.orders.lock().unwrap();
         match keys.iter().find_map(|key| orders.get(key)) {
-            Some(first) if first.header == header && first.url == url => first.clone(),
+            Some(first) if first.keys[1] == keys[1] && first.url == url => first.clone(),
             Some(_) => {
                 let error = "this payment or order number is already in use";
                 return no(StatusCode::CONFLICT, error);
             }
             None => {
                 let order = Arc::new(Order {
-                    header,
+                    keys,
                     url,
                     item: query.get("item").cloned().unwrap_or_default(),
+                    secret,
                     answer: SetOnce::new(),
                 });
-                orders.extend(keys.iter().map(|key| (key.clone(), order.clone())));
-                tokio::spawn(finish(shop.clone(), order.clone(), payment, keys));
+                orders.extend(order.keys.clone().map(|key| (key, order.clone())));
+                tokio::spawn(finish(shop.clone(), order.clone(), payment));
                 order
             }
         }
@@ -243,7 +259,7 @@ async fn remember(
 }
 
 /// This is a task of its own, so an order goes on when the customer's connection breaks.
-async fn finish(shop: Arc<Shop>, order: Arc<Order>, payment: Value, keys: Vec<String>) {
+async fn finish(shop: Arc<Shop>, order: Arc<Order>, payment: Value) {
     // The sale is one more task: if it panics, the customers still get an answer.
     // Even eprintln! panics, for example when the disk is full.
     let sale = shop.clone().sell(order.clone(), payment);
@@ -255,12 +271,12 @@ async fn finish(shop: Arc<Shop>, order: Arc<Order>, payment: Value, keys: Vec<St
 
     let forget = || {
         let mut orders = shop.orders.lock().unwrap();
-        for key in &keys {
+        for key in &order.keys {
             orders.remove(key);
         }
     };
     let sold = answer.0 == StatusCode::OK;
-    if sold && keys.len() > 1 {
+    if sold && order.secret {
         order.answer.set(answer).unwrap();
         sleep(Duration::from_mins(10)).await;
         forget();
@@ -296,7 +312,8 @@ async fn main() -> Result<(), BoxError> {
         .options(StatusCode::NO_CONTENT);
     let app = Router::new()
         .route("/menu", get(Json(MENU)))
-        .route("/buy", buy.layer(map_response(open_to_web_pages)))
+        .route("/buy", buy)
+        .layer(map_response(open_to_web_pages))
         .with_state(shop);
     let port = env::var("PORT").expect("PORT");
     let listener = TcpListener::bind(format!("127.0.0.1:{port}")).await?;
