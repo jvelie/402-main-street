@@ -31,7 +31,9 @@ func main() {
 	network := x402.Network(os.Getenv("NETWORK"))
 	pay := x402gin.X402Payment(x402gin.Config{
 		Routes: x402http.RoutesConfig{
-			"GET /buy": {Accepts: x402http.PaymentOptions{{Scheme: "exact", Price: "$0.01", Network: network, PayTo: os.Getenv("PAY_TO")}}},
+			"GET /buy": {Accepts: x402http.PaymentOptions{
+				{Scheme: "exact", Price: "$0.01", Network: network, PayTo: os.Getenv("PAY_TO")},
+			}},
 		},
 		Facilitator: x402http.NewHTTPFacilitatorClient(&x402http.FacilitatorConfig{URL: os.Getenv("FACILITATOR_URL")}),
 		Schemes:     []x402gin.SchemeConfig{{Network: network, Server: evm.NewExactEvmScheme()}},
