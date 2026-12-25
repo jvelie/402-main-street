@@ -1,0 +1,34 @@
+name: Tell us about a customer
+description: Something went wrong with an x402 payment, or could go wrong. You don't need to write code.
+title: "A customer who "
+labels: [customer]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Every customer on the street started as a story like yours. If it can happen in a real shop, we send that customer into all of them.
+  - type: textarea
+    id: story
+    attributes:
+      label: What happens to the customer?
+      placeholder: They pay, close the laptop, and open it again an hour later.
+    validations:
+      required: true
+  - type: textarea
+    id: wants
+    attributes:
+      label: What do they want, and what do they get instead?
+      placeholder: They want what they paid for. Instead, the shop asks them to pay again.
+    validations:
+      required: true
+  - type: input
+    id: rule
+    attributes:
+      label: Does x402 say what a shop should do then?
+      description: A link, if you know one. It's fine if you don't.
+  - type: checkboxes
+    id: real
+    attributes:
+      label: Did this happen?
+      options:
+        - label: Yes, to me or to somebody I know

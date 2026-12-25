@@ -1,0 +1,31 @@
+# Builds the program for people who don't have Go. To start it, push a tag such as v1.0.0.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go test ./...
+      - name: Build
+        run: |
+          for system in windows-amd64.exe windows-arm64.exe darwin-arm64 darwin-amd64 linux-amd64 linux-arm64; do
+            target=${system%.exe}
+            GOOS=${target%-*} GOARCH=${target#*-} go build -trimpath -ldflags="-s -w" -o "dist/mainstreet-$system" .
+          done
+        env:
+          CGO_ENABLED: 0
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

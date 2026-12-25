@@ -1,0 +1,19 @@
+name: A shop is broken
+description: A shop doesn't open, or treats somebody unfairly
+title: "The  shop "
+labels: [shop]
+body:
+  - type: input
+    id: shop
+    attributes:
+      label: Which shop?
+      placeholder: express
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What did you do, and what happened?
+      description: If you can, paste what "mainstreet visit" says.
+    validations:
+      required: true

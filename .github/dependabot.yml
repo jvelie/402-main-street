@@ -1,0 +1,37 @@
+# New versions of the packages, one pull request for each shop. The customers check them.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: monthly }
+    groups: { all: { patterns: ["*"] } }
+
+  - package-ecosystem: gomod
+    directories: [/, "/shops/*"]
+    schedule: { interval: monthly }
+    groups: { all: { patterns: ["*"] } }
+
+  - package-ecosystem: npm
+    directories: [/page, "/shops/*"]
+    schedule: { interval: monthly }
+    groups: { all: { patterns: ["*"] } }
+
+  - package-ecosystem: pip
+    directories: ["/shops/*"]
+    schedule: { interval: monthly }
+    groups: { all: { patterns: ["*"] } }
+
+  - package-ecosystem: bundler
+    directories: ["/shops/*"]
+    schedule: { interval: monthly }
+    groups: { all: { patterns: ["*"] } }
+
+  - package-ecosystem: cargo
+    directories: ["/shops/*"]
+    schedule: { interval: monthly }
+    groups: { all: { patterns: ["*"] } }
+
+  - package-ecosystem: maven
+    directories: ["/shops/*"]
+    schedule: { interval: monthly }
+    groups: { all: { patterns: ["*"] } }

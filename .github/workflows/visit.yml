@@ -1,0 +1,120 @@
+# Sends the customers into the shops, like "mainstreet visit" does on your own computer. For a pull request
+# they only visit the shops it changes. After a merge and every Monday they visit all of them, because
+# packages change too, and then the page shows how it went.
+name: Visit
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: visit-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  street:
+    name: The street
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      shops: ${{ steps.shops.outputs.shops }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: test -z "$(gofmt -l . | tee /dev/stderr)"
+      - run: go vet ./...
+      - run: go test ./...
+      - run: go build -o mainstreet .
+        env:
+          CGO_ENABLED: 0 # so that it runs in every image
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mainstreet
+          path: mainstreet
+      - name: Choose the shops to visit
+        id: shops
+        run: echo "shops=$(.github/shops-to-visit.sh "$BASE")" | tee -a "$GITHUB_OUTPUT"
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+
+  shop:
+    name: ${{ matrix.shop }}
+    needs: street
+    if: needs.street.outputs.shops != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shop: ${{ fromJSON(needs.street.outputs.shops) }}
+    env:
+      SHOP: ${{ matrix.shop }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: mainstreet
+      - name: Let the customers in
+        run: |
+          chmod +x mainstreet
+          image=$(jq -r .image "shops/$SHOP/shop.json")
+          docker run --rm --init --volume "$PWD:/street" --workdir /street "$image" \
+            ./mainstreet visit -json "visits/$SHOP.json" "$SHOP" | tee visit.txt
+        shell: bash
+      - name: Tell the whole story in the summary
+        if: always()
+        run: printf '~~~\n%s\n~~~\n' "$(cat visit.txt)" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: visit-${{ matrix.shop }}
+          path: visits/${{ matrix.shop }}.json
+
+  page:
+    name: The page
+    needs: [street, shop]
+    # A shop where something went wrong is no reason to hide the others.
+    if: github.event_name != 'pull_request' && needs.street.result == 'success' && !cancelled()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: visit-*
+          path: visits
+          merge-multiple: true
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - run: npm ci --ignore-scripts
+        working-directory: page
+      - run: npm run check
+        working-directory: page
+      - run: npm run build
+        working-directory: page
+        env:
+          BASE_PATH: /${{ github.event.repository.name }}
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: page/out
+      - uses: actions/deploy-pages@v5
+        id: deploy
