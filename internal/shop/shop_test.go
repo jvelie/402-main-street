@@ -70,7 +70,8 @@ func TestSigns(t *testing.T) {
 		"folder name":        {"My_Shop", func(map[string]any) {}, `folder name "My_Shop"`},
 		"typo":               {"test", func(s map[string]any) { s["langauge"] = "Go" }, "langauge"},
 		"no keeper":          {"test", func(s map[string]any) { delete(s, "keeper") }, "keeper is missing"},
-		"no image":           {"test", func(s map[string]any) { delete(s, "image") }, "image is missing"},
+		"no image":           {"test", func(s map[string]any) { delete(s, "image") }, "image has to name"},
+		"strange image":      {"test", func(s map[string]any) { s["image"] = "--privileged" }, "image has to name"},
 		"no start":           {"test", func(s map[string]any) { delete(s, "start") }, "start is missing"},
 		"no such code":       {"test", func(s map[string]any) { s["code"] = "main.go" }, "main.go"},
 		"other way to pay":   {"test", func(s map[string]any) { s["made"] = "with love" }, "made has to be"},
@@ -79,7 +80,7 @@ func TestSigns(t *testing.T) {
 		"unknown customer":   {"test", func(s map[string]any) { s["unhappy"] = map[string]string{"bob": "?"} }, `no customer "bob"`},
 		"no reason":          {"test", func(s map[string]any) { s["unhappy"] = map[string]string{"web": ""} }, `why "web"`},
 		"can't sell at all":  {"test", func(s map[string]any) { s["unhappy"] = map[string]string{"buy": "too hard"} }, `can't open until "buy"`},
-		"two things at once": {"test", func(s map[string]any) { delete(s, "keeper"); delete(s, "image") }, "image is missing"},
+		"two things at once": {"test", func(s map[string]any) { delete(s, "keeper"); delete(s, "image") }, "image has to name"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := Load(newShop(t, t.TempDir(), test.slug, test.change))
@@ -117,6 +118,8 @@ func TestRent(t *testing.T) {
 	for name, content := range map[string]string{
 		filepath.Join(root, ".gitignore"):           "# junk\nnode_modules/\nshop.log\n",
 		filepath.Join(dir, "app", "route.js"):       "sell()",
+		filepath.Join(dir, ".gitignore"):            "/cache/",
+		filepath.Join(dir, "cache", "junk"):         "junk",
 		filepath.Join(dir, "node_modules", "junk"):  "junk",
 		filepath.Join(dir, "app", "node_modules.x"): "not junk",
 		filepath.Join(dir, "shop.log"):              "junk",
@@ -138,7 +141,7 @@ func TestRent(t *testing.T) {
 		t.Errorf("the sign is wrong: %+v", s)
 	}
 	files, err := s.Files(root)
-	want := map[string]string{"shop.txt": "", "app/route.js": "sell()", "app/node_modules.x": "not junk"}
+	want := map[string]string{"shop.txt": "", ".gitignore": "/cache/", "app/route.js": "sell()", "app/node_modules.x": "not junk"}
 	if err != nil || !maps.Equal(files, want) {
 		t.Errorf("got the files %v, %v; want %v", files, err, want)
 	}

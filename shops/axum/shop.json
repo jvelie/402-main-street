@@ -1,0 +1,16 @@
+{
+  "name": "axum",
+  "language": "Rust",
+  "made": "by hand",
+  "keeper": "jvelie",
+  "code": "src/main.rs",
+  "image": "rust:1.100",
+  "install": [
+    "cargo",
+    "build"
+  ],
+  "start": [
+    "cargo",
+    "run"
+  ]
+}

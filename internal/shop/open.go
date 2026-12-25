@@ -94,9 +94,9 @@ func (r *Running) lastWords() string {
 	return tail(string(out))
 }
 
-// waitForMenu gives a shop two minutes, because some of them compile first.
+// waitForMenu gives a shop five minutes, because some of them compile first.
 func (r *Running) waitForMenu(ctx context.Context) error {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 	var last string
 	for {

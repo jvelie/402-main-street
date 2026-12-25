@@ -3,7 +3,7 @@ module shop
 go 1.26.10
 
 require (
-	github.com/labstack/echo/v4 v4.16.2
+	github.com/labstack/echo/v4 v4.16.6
 	github.com/x402-foundation/x402/go/v2 v2.35.0
 )
 

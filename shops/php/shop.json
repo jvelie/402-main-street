@@ -1,0 +1,17 @@
+{
+  "name": "Plain PHP",
+  "language": "PHP",
+  "made": "by hand",
+  "keeper": "jvelie",
+  "code": "shop.php",
+  "image": "php:8.6-cli",
+  "start": [
+    "php",
+    "-S",
+    "127.0.0.1:{port}",
+    "shop.php"
+  ],
+  "env": {
+    "PHP_CLI_SERVER_WORKERS": "8"
+  }
+}

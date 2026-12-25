@@ -1,0 +1,18 @@
+{
+  "name": "ASP.NET Core",
+  "language": "C#",
+  "made": "by hand",
+  "keeper": "jvelie",
+  "code": "shop.cs",
+  "image": "mcr.microsoft.com/dotnet/sdk:10.0",
+  "install": [
+    "dotnet",
+    "build",
+    "shop.cs"
+  ],
+  "start": [
+    "dotnet",
+    "run",
+    "shop.cs"
+  ]
+}

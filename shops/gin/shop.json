@@ -17,8 +17,8 @@
     "."
   ],
   "unhappy": {
-    "dropped-late": "The shop forgets an order when the connection breaks. remember in the net/http shop shows what to do.",
-    "lost": "The shop gives up when the bank's answer gets lost. patientBank in the net/http shop asks again.",
-    "web": "Web pages may not read the price. openToWebPages in the net/http shop allows it."
+    "dropped-late": "The shop forgets an order when the connection breaks. See `remember` in the net/http shop.",
+    "lost": "The shop gives up when the bank's answer gets lost. See `patientBank` in the net/http shop.",
+    "web": "Web pages may not read the price. See `openToWebPages` in the net/http shop."
   }
 }

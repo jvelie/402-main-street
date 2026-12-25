@@ -1,0 +1,17 @@
+{
+  "name": "Javalin",
+  "language": "Java",
+  "made": "by hand",
+  "keeper": "jvelie",
+  "code": "src/main/java/Shop.java",
+  "image": "maven:3-eclipse-temurin-21",
+  "install": [
+    "mvn",
+    "-q",
+    "compile"
+  ],
+  "start": [
+    "mvn",
+    "exec:java"
+  ]
+}

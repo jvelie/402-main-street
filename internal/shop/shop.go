@@ -50,7 +50,10 @@ type Lot struct {
 	From     string `json:"from"` // the shop that is easiest to start from
 }
 
-var slug = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
+var (
+	slug  = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
+	image = regexp.MustCompile(`^[a-z0-9][\w./:@-]*$`)
+)
 
 // Load reads the sign of the shop in a folder.
 func Load(dir string) (Shop, error) {
@@ -83,7 +86,7 @@ func (s Shop) check() error {
 	say(s.Name != "", "name is missing")
 	say(s.Language != "", "language is missing")
 	say(s.Keeper != "", "keeper is missing: put your GitHub name there")
-	say(s.Image != "", "image is missing: which Docker image has everything the shop needs?")
+	say(image.MatchString(s.Image), "image has to name a Docker image that has everything the shop needs, not %q", s.Image)
 	say(len(s.Start) > 0, "start is missing: how does the shop open?")
 	say(slices.Contains([]string{Official, Community, ByHand}, s.Made), "made has to be %q, %q or %q", Official, Community, ByHand)
 	say((s.Made == ByHand) == (s.X402 == ""), "x402 names the package that takes the payments, unless the shop is made by hand")

@@ -14,10 +14,10 @@
     "shop.py"
   ],
   "unhappy": {
-    "dropped": "The shop forgets an order when the connection breaks. remember in the FastAPI shop shows what to do.",
-    "dropped-late": "The shop forgets an order when the connection breaks. remember in the FastAPI shop shows what to do.",
-    "restarted": "The shop doesn't ask for order numbers. remember in the FastAPI shop shows what to do with them.",
-    "lost": "The shop gives up when the bank's answer gets lost. Bank in the FastAPI shop asks again.",
-    "web": "Web pages may not read the price. CORSMiddleware in the FastAPI shop allows it."
+    "dropped": "The shop forgets an order when the connection breaks. See `remember` in the FastAPI shop.",
+    "dropped-late": "The shop forgets an order when the connection breaks. See `remember` in the FastAPI shop.",
+    "restarted": "The shop doesn't ask for order numbers. See `remember` in the FastAPI shop.",
+    "lost": "The shop gives up when the bank's answer gets lost. See `Bank` in the FastAPI shop.",
+    "web": "Web pages may not read the price. See `CORSMiddleware` in the FastAPI shop."
   }
 }

@@ -1,19 +1,33 @@
-# What shops download, build and say
+# What shops download, build and say. A shop can have a .gitignore of its own for anything else.
 node_modules/
 .next/
+.nuxt/
+.output/
+.svelte-kit/
+.astro/
+.wrangler/
+.venv/
+__pycache__/
+.gradle/
+.dart_tool/
 target/
 vendor/
 deps/
 _build/
-bin/
+build/
+dist/
 obj/
+**/bin/Debug/
+**/bin/Release/
 shop.log
 next-env.d.ts
-shops/next/AGENTS.md
+AGENTS.md
+CLAUDE.md
 
 # A shop pins its packages in a short file that a person can read. Nobody can check 10,000 generated
 # lines in a pull request. (Go is the exception: it needs go.sum, which only has checksums.)
 package-lock.json
+!/page/package-lock.json
 yarn.lock
 pnpm-lock.yaml
 bun.lock
@@ -26,4 +40,8 @@ mix.lock
 # The program
 /mainstreet
 /mainstreet.exe
-/results.json
+
+# The page, and what it is drawn from
+/page/out/
+tsconfig.tsbuildinfo
+/visits/

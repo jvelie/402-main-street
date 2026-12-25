@@ -1,9 +1,9 @@
 package shop
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -88,12 +88,14 @@ func copyShop(root, from, to string) error {
 
 // written lists the files in a folder that people wrote. It leaves out what .gitignore names.
 func written(root, dir string) ([]string, error) {
-	junk, err := ignored(root)
-	if err != nil {
-		return nil, err
+	junk := map[string]bool{}
+	for _, folder := range []string{root, dir} {
+		if err := ignored(folder, junk); err != nil {
+			return nil, err
+		}
 	}
 	var names []string
-	err = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		switch {
 		case err != nil:
 			return err
@@ -109,19 +111,17 @@ func written(root, dir string) ([]string, error) {
 	return names, err
 }
 
-// ignored reads the names in .gitignore. Our list has no patterns, only names.
-func ignored(root string) (map[string]bool, error) {
-	list, err := os.Open(filepath.Join(root, ".gitignore"))
-	if err != nil {
-		return nil, err
+// ignored adds the names in a folder's .gitignore. It only looks at the last part of each line, and
+// doesn't know patterns such as *.log.
+func ignored(folder string, junk map[string]bool) error {
+	list, err := os.ReadFile(filepath.Join(folder, ".gitignore"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
 	}
-	defer list.Close()
-	names := map[string]bool{}
-	lines := bufio.NewScanner(list)
-	for lines.Scan() {
-		if name := strings.Trim(strings.TrimSpace(lines.Text()), "/"); name != "" && !strings.HasPrefix(name, "#") {
-			names[filepath.Base(name)] = true
+	for line := range strings.Lines(string(list)) {
+		if name := strings.Trim(strings.TrimSpace(line), "/"); name != "" && !strings.HasPrefix(name, "#") {
+			junk[filepath.Base(name)] = true
 		}
 	}
-	return names, lines.Err()
+	return nil
 }

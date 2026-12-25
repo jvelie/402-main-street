@@ -1,0 +1,21 @@
+{
+  "name": "Sinatra",
+  "language": "Ruby",
+  "made": "by hand",
+  "keeper": "jvelie",
+  "code": "shop.rb",
+  "image": "ruby:4.0",
+  "install": [
+    "bundle",
+    "install"
+  ],
+  "start": [
+    "bundle",
+    "exec",
+    "ruby",
+    "shop.rb"
+  ],
+  "env": {
+    "APP_ENV": "production"
+  }
+}
