@@ -23,7 +23,7 @@ go run . visit rails
 1. **Pick a lot.** `go run . list` shows the empty ones. If your framework isn't there, say which open shop is closest to it: `go run . open my-framework your-github-name express`. If there is an [issue](https://github.com/jvelie/402-main-street/issues) for your lot, write there that you're building, so that nobody else builds the same shop.
 2. **Make the shop yours.** It starts as a copy of the closest shop that is open, and needs the same tools until you have changed that. Rewrite it the way people who know your framework would write it, and change its [sign](#the-sign), too. Everything stays in one folder, such as `shops/rails`.
 3. **Let the customers in**, as often as you like. If one of them is unhappy, listen to every word: `go run . visit rails lost`. What your shop printed is in `shops/rails/shop.log`. When all of them are happy, an inspector comes and tries to cheat: two things for one payment, or one for none.
-4. **Send a pull request.** A machine that only has what your sign names sends the same customers into your shop. If it's your first pull request here, the machine waits until one of us lets it start. To try the same at home, clone your branch into an empty folder, and visit the shop there. If everything is as your sign says, somebody reads it, and your shop opens with your name on it.
+4. **Send a pull request.** A machine that only has what your sign names sends the same customers into your shop. If you're new to GitHub, the machine waits until one of us lets it start. To try the same at home, clone your branch into an empty folder, and visit the shop there. If everything is as your sign says, somebody reads it, and your shop opens with your name on it.
 
 ### What every shop sells
 
@@ -41,8 +41,9 @@ The shop reads four environment variables: `PORT`, `PAY_TO` (the shop's wallet),
 
 ### Things that are good to know
 
-- **There is no x402 package for your framework?** That's why your shop is needed. The official packages have a part that works without any framework: `x402HTTPResourceServer` in JavaScript, and `x402HTTPResourceServerSync` in Python. Or take the payments by hand, like the Bun shop. x402 needs three headers and two questions to the bank.
+- **There is no x402 package for your framework?** That's why your shop is needed. The official packages have a part that works without any framework: [`x402HTTPResourceServer`](https://github.com/x402-foundation/x402/blob/main/typescript/packages/core/README.md#framework-integration) in JavaScript, and `x402HTTPResourceServerSync` in Python. Ask `processHTTPRequest` first, then make the goods, and then let `processSettlement` collect the money. If that fails, send its answer instead of the goods. The source of `@x402/express` shows every step. Or take the payments by hand, like the Bun shop. x402 needs three headers and two questions to the bank.
 - **The same order comes again?** That's what most of the bad luck comes down to. Let the customer wait for the first answer, and give them the same one. [Here is the rule](docs/design.md#decisions). If your framework works with threads, look at the Sinatra shop.
+- **A payment is written in an unusual way?** The complete shops don't take those, because [one payment could look like two](docs/design.md#decisions). If you use an x402 package, take the header off the request as well. Otherwise the package reads it again, and it may be less strict than you.
 - **Your framework can't let them wait?** Answer `409` or `503` with a `Retry-After` header, and the customers come back a moment later. But a simple program, which sends back neither the ticket nor an order number, only gets its goods while the shop still works on them. So waiting is better.
 - **Is there a cache on the way?** It must not keep the goods or the price notice for somebody else. Leave `public` out of `Cache-Control`.
 
@@ -58,11 +59,11 @@ The shop reads four environment variables: `PORT`, `PAY_TO` (the shop's wallet),
 | `keeper` | Your GitHub name |
 | `code` | The file that people should read first |
 | `image` | A Docker image that has everything the shop needs. You don't need Docker yourself, only the machine that checks your pull request does. |
-| `install`, `start` | The commands that get the packages and open the shop. `{port}` stands for the port. |
+| `install`, `start` | The commands that get the packages and open the shop, one for each. If your shop has to be compiled first, let a script do both, such as `npm start`. `{port}` stands for the port. |
 | `env` | More environment variables, if the shop needs any |
 | `unhappy` | The customers who don't leave happy yet, and why |
 
-A shop can open with a few unhappy customers, as long as its sign is honest about them and everybody has [an ordinary day](https://jvelie.github.io/402-main-street/#customers). It's fine to leave the bad luck to somebody else.
+A shop can open with a few unhappy customers, as long as its sign is honest about them and everybody has [an ordinary day](https://jvelie.github.io/402-main-street/#customers). It's fine to leave the bad luck to somebody else. But a shop that can be cheated can't open: if the inspector isn't happy, something is still wrong.
 
 ### What a good shop looks like
 

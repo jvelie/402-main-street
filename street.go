@@ -89,7 +89,7 @@ func introduce(c customer.Customer, out io.Writer) {
 // which shop is closest to it.
 func open(root string, args []string, out io.Writer) error {
 	if len(args) < 2 || len(args) > 3 {
-		return errors.New("which framework, and what is your GitHub name? For example: mainstreet open koa your-name")
+		return errors.New("which framework, and what is your GitHub name? For example: " + program + " open koa your-name")
 	}
 	framework, keeper := args[0], args[1]
 	is := func(slug, name string) bool {
@@ -117,9 +117,9 @@ func open(root string, args []string, out io.Writer) error {
 	next := slices.IndexFunc(shops, func(s shop.Shop) bool { return s.Slug == lot.From })
 	switch {
 	case next < 0 && lot.From == "":
-		return fmt.Errorf("%s is not on the list of empty lots. That's fine: say which open shop is closest to it, for example\n  mainstreet open %s %s express", framework, framework, keeper)
+		return fmt.Errorf("%s is not on the list of empty lots. That's fine: say which open shop is closest to it, for example\n  %s open %s %s express", framework, program, framework, keeper)
 	case next < 0:
-		return fmt.Errorf("there is no shop called %q to start from, see: mainstreet list", lot.From)
+		return fmt.Errorf("there is no shop called %q to start from, see: %s list", lot.From, program)
 	}
 	if i < 0 {
 		lot.Slug, lot.Name, lot.Language = strings.ToLower(framework), framework, shops[next].Language
@@ -132,9 +132,9 @@ func open(root string, args []string, out io.Writer) error {
 	fmt.Fprintf(out, `The %[1]s shop is yours. For now it is a copy of the %[2]s shop, the closest one that is open. So it needs the same tools, and all customers leave happy. Now make it a %[1]s shop, and keep them happy.
 
   1. Rewrite it for %[1]s: shops/%[3]s/%[4]s
-  2. Change its sign, too: in shops/%[3]s/shop.json, only the name, the language and the keeper are right. The rest is from the %[2]s shop.
-  3. Let the customers in, as often as you like: mainstreet visit %[3]s
+  2. Change its sign, too: in shops/%[3]s/shop.json, only the name, the language and the keeper are right. The rest is from the %[2]s shop. Don't forget "made" and "x402", which say how your shop takes the payments.
+  3. Let the customers in, as often as you like: %[5]s visit %[3]s
   4. When they leave happy, send a pull request.
-`, s.Name, shops[next].Name, s.Slug, s.Code)
+`, s.Name, shops[next].Name, s.Slug, s.Code, program)
 	return nil
 }

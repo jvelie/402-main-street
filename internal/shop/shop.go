@@ -106,6 +106,7 @@ func (s Shop) check() error {
 		say(known, "unhappy: there is no customer %q", id)
 		say(why != "", "unhappy: say why %q isn't happy", id)
 		say(c.Group != customer.Ordinary, "unhappy: a shop can't open until %q is happy", id)
+		say(id != customer.Inspector.ID, "unhappy: a shop that can be cheated can't open")
 	}
 	return errors.Join(wrong...)
 }

@@ -91,6 +91,7 @@ func TestSigns(t *testing.T) {
 		"unknown customer":   {"test", func(s map[string]any) { s["unhappy"] = map[string]string{"bob": "?"} }, `no customer "bob"`},
 		"no reason":          {"test", func(s map[string]any) { s["unhappy"] = map[string]string{"web": ""} }, `why "web"`},
 		"can't sell at all":  {"test", func(s map[string]any) { s["unhappy"] = map[string]string{"buy": "too hard"} }, `can't open until "buy"`},
+		"can be cheated":     {"test", func(s map[string]any) { s["unhappy"] = map[string]string{"inspector": "too hard"} }, "can't open"},
 		"two things at once": {"test", func(s map[string]any) { delete(s, "keeper"); delete(s, "image") }, "image has to name"},
 	} {
 		t.Run(name, func(t *testing.T) {

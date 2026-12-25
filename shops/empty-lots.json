@@ -3,7 +3,7 @@
   {"slug": "laravel", "name": "Laravel", "language": "PHP", "from": "php"},
   {"slug": "django", "name": "Django", "language": "Python", "from": "fastapi"},
   {"slug": "spring-boot", "name": "Spring Boot", "language": "Java", "from": "javalin"},
-  {"slug": "nestjs", "name": "NestJS", "language": "JavaScript", "from": "express"},
+  {"slug": "nestjs", "name": "NestJS", "language": "TypeScript", "from": "express"},
   {"slug": "sveltekit", "name": "SvelteKit", "language": "JavaScript", "from": "bun"},
   {"slug": "nuxt", "name": "Nuxt", "language": "JavaScript", "from": "bun"},
   {"slug": "astro", "name": "Astro", "language": "JavaScript", "from": "bun"},

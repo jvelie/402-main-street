@@ -14,9 +14,10 @@ func TestOpen(t *testing.T) {
 	for args, test := range map[string]struct{ opens, says string }{
 		"koa me":                 {"koa", "copy of the Bun shop"},
 		"Koa me":                 {"koa", "shops/koa/shop.js"},
+		"KOA me":                 {"koa", "as you like: go run . visit koa\n"},
 		"koa me express":         {"koa", "copy of the Express shop"},
 		"Express me":             {"", "already open, in shops/express"},
-		"MyFramework me":         {"", "mainstreet open MyFramework me express"},
+		"MyFramework me":         {"", "go run . open MyFramework me express"},
 		"MyFramework me express": {"myframework", "The MyFramework shop is yours"},
 		"koa me nobody":          {"", `no shop called "nobody"`},
 		"../koa me express":      {"", "can't be the name of a folder"},

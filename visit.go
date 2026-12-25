@@ -37,7 +37,7 @@ func visit(ctx context.Context, root string, args []string, out io.Writer) error
 	}
 	switch {
 	case flags.NArg() == 0:
-		return errors.New("which shop? For example: mainstreet visit express")
+		return errors.New("which shop? For example: " + program + " visit express")
 	case flags.NArg() > 1 && *folder != "":
 		return errors.New("the web page wants to hear from all customers, so don't name any with -json")
 	}
@@ -53,7 +53,7 @@ func visit(ctx context.Context, root string, args []string, out io.Writer) error
 		shops = make([]shop.Shop, 1)
 		shops[0], err = shop.Load(filepath.Join(root, "shops", strings.ToLower(name)))
 		if errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("there is no shop called %q, see: mainstreet list", name)
+			return fmt.Errorf("there is no shop called %q, see: %s list", name, program)
 		}
 	}
 	if err != nil {
@@ -99,7 +99,7 @@ func pick(ids []string) ([]customer.Customer, error) {
 	for _, id := range ids {
 		c, ok := customer.Find(id)
 		if !ok {
-			return nil, fmt.Errorf("there is no customer called %q, see: mainstreet customers", id)
+			return nil, fmt.Errorf("there is no customer called %q, see: %s customers", id, program)
 		}
 		who = append(who, c)
 	}

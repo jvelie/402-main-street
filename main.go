@@ -11,19 +11,27 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 )
 
+// program is what people have to type: "mainstreet" if they have the finished program, and otherwise "go run .".
+var program = "go run ."
+
+func init() {
+	if strings.HasPrefix(filepath.Base(os.Args[0]), "mainstreet") {
+		program = "mainstreet"
+	}
+}
+
 const usage = `402 Main Street: the same one-cent shop, in every web framework.
 
-  mainstreet list                      the shops on the street, and the empty lots
-  mainstreet customers                 who comes to visit, and what they want
-  mainstreet visit express             send every customer into a shop
-  mainstreet visit express dropped     send one customer, and hear every word
-  mainstreet visit all                 visit the whole street
-  mainstreet open koa your-name        open a shop on an empty lot, under your GitHub name
-
-Without the program, use "go run ." in place of "mainstreet".
+  %[1]s list                      the shops on the street, and the empty lots
+  %[1]s customers                 who comes to visit, and what they want
+  %[1]s visit express             send every customer into a shop
+  %[1]s visit express dropped     send one customer, and hear every word
+  %[1]s visit all                 visit the whole street
+  %[1]s open koa your-name        open a shop on an empty lot, under your GitHub name
 `
 
 func main() {
@@ -32,7 +40,7 @@ func main() {
 	switch err := run(ctx, os.Args[1:], os.Stdout); {
 	case err == nil:
 	case errors.Is(err, flag.ErrHelp):
-		fmt.Print(usage)
+		fmt.Printf(usage, program)
 	default:
 		fmt.Fprintln(os.Stderr, err)
 		stop()
@@ -63,7 +71,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 			return open(root, rest, out)
 		}
 	default:
-		return fmt.Errorf("there is no command %q, see: mainstreet help", command)
+		return fmt.Errorf("there is no command %q, see: %s help", command, program)
 	}
 }
 
