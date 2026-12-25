@@ -96,10 +96,13 @@ app.use(async function remember(req, res, next) {
     }
     await first.done; // the shop may still be working on it
     if (first.goods) return res.set(first.headers).send(first.goods);
-    return remember(req, res, next); // that didn't work out, so it's our turn
+    // That didn't work out. The same payment may try again, because it only counts once. A new one would come on top.
+    if (first.key === key) return remember(req, res, next);
+    return res.status(503).json({ error: "the first payment for this order didn't work out" });
   }
 
-  const order = { id, url: req.originalUrl, done: pay(req, res, next) };
+  delete req.headers["if-none-match"]; // whoever pays gets the goods, and not just a 304
+  const order = { key, id, url: req.originalUrl, done: pay(req, res, next) };
   orders.set(key, order).set(id, order);
   const forget = () => orders.delete(key) && orders.delete(id);
   await order.done.finally(() => {
